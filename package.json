@@ -1,7 +1,7 @@
 {
   "name": "tripo-3d-tool",
-  "version": "1.1.0",
-  "description": "Tripo 3D character generation workspace by Lens4web",
+  "version": "1.2.0",
+  "description": "Image to 3D model tool for the Tripo V3 API by Lens4web",
   "engines": { "node": ">=22" },
   "main": "server.js",
   "scripts": {

@@ -10,7 +10,7 @@
 |---|---|
 | Тип записи | A |
 | Имя | tripo3d |
-| Значение | IPv4 сервера (DNS в отчёте: 45.148.31.35) |
+| Значение | IPv4 вашего сервера |
 | Proxy status | DNS only, серое облако |
 | TTL | Auto |
 
@@ -21,7 +21,7 @@
 На Mac передайте **новый архив**, содержащий `deploy/ubuntu24/`, в домашнюю папку пользователя сервера:
 
 ```sh
-scp /Users/sqmi/Documents/antigravity/gallant-mendeleev/dist/tripo3d-deploy.zip \
+scp dist/tripo3d-deploy.zip \
     YOUR_SSH_USER@YOUR_SERVER_IP:tripo3d-deploy.zip
 ```
 
@@ -38,7 +38,7 @@ sudo -v
 test -f "$HOME/tripo3d-deploy.zip"
 test -x /usr/bin/node
 /usr/bin/node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)'
-test ! -e /opt/tripo3d
+test ! -e /var/www/tripo3d
 test ! -e /etc/nginx/sites-enabled/tripo3d.lens4web.com
 test ! -L /etc/nginx/sites-enabled/tripo3d.lens4web.com
 test ! -e /etc/systemd/system/tripo3d.service
@@ -54,16 +54,16 @@ sudo nginx -t
 sudo install -d -m 0700 /root/tripo3d-backups
 sudo tar -czf "/root/tripo3d-backups/nginx-$(date +%Y%m%d-%H%M%S).tar.gz" -C /etc nginx
 if ! getent passwd tripo3d >/dev/null; then
-    sudo useradd --system --user-group --home-dir /opt/tripo3d --shell /usr/sbin/nologin tripo3d
+    sudo useradd --system --user-group --home-dir /var/www/tripo3d --shell /usr/sbin/nologin tripo3d
 fi
-sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0750 /opt/tripo3d
-python3 -m zipfile -e "$HOME/tripo3d-deploy.zip" /opt/tripo3d
-test -f /opt/tripo3d/deploy/ubuntu24/nginx-https.conf
-cd /opt/tripo3d
+sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0750 /var/www/tripo3d
+python3 -m zipfile -e "$HOME/tripo3d-deploy.zip" /var/www/tripo3d
+test -f /var/www/tripo3d/deploy/ubuntu24/nginx-https.conf
+cd /var/www/tripo3d
 npm ci --omit=dev --ignore-scripts --no-audit --no-fund
-sudo chown -R root:tripo3d /opt/tripo3d
-sudo find /opt/tripo3d -type d -exec chmod 0750 {} +
-sudo find /opt/tripo3d -type f -exec chmod 0640 {} +
+sudo chown -R root:tripo3d /var/www/tripo3d
+sudo find /var/www/tripo3d -type d -exec chmod 0750 {} +
+sudo find /var/www/tripo3d -type f -exec chmod 0640 {} +
 echo 'Файлы установлены.'
 SH
 ```
@@ -75,8 +75,8 @@ API-ключи в файлы не добавляются. При перезап�
 ```bash
 bash <<'SH'
 set -euo pipefail
-sudo install -o root -g root -m 0600 /opt/tripo3d/deploy/ubuntu24/tripo3d.env /etc/tripo3d.env
-sudo install -o root -g root -m 0644 /opt/tripo3d/deploy/ubuntu24/tripo3d.service /etc/systemd/system/tripo3d.service
+sudo install -o root -g root -m 0600 /var/www/tripo3d/deploy/ubuntu24/tripo3d.env /etc/tripo3d.env
+sudo install -o root -g root -m 0644 /var/www/tripo3d/deploy/ubuntu24/tripo3d.service /etc/systemd/system/tripo3d.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now tripo3d.service
 sleep 2
@@ -94,7 +94,7 @@ bash <<'SH'
 set -euo pipefail
 sudo install -d -m 0755 /var/www/tripo3d-acme/.well-known/acme-challenge
 printf 'tripo3d-acme-ok\n' | sudo tee /var/www/tripo3d-acme/.well-known/acme-challenge/probe.txt >/dev/null
-sudo install -o root -g root -m 0644 /opt/tripo3d/deploy/ubuntu24/nginx-http.conf /etc/nginx/sites-enabled/tripo3d.lens4web.com
+sudo install -o root -g root -m 0644 /var/www/tripo3d/deploy/ubuntu24/nginx-http.conf /etc/nginx/sites-enabled/tripo3d.lens4web.com
 sudo nginx -t
 sudo systemctl reload nginx
 curl --fail --silent --show-error --max-time 15 http://tripo3d.lens4web.com/.well-known/acme-challenge/probe.txt
@@ -129,7 +129,7 @@ bash <<'SH'
 set -euo pipefail
 sudo test -s /etc/letsencrypt/live/tripo3d.lens4web.com/fullchain.pem
 sudo test -s /etc/letsencrypt/live/tripo3d.lens4web.com/privkey.pem
-sudo install -o root -g root -m 0644 /opt/tripo3d/deploy/ubuntu24/nginx-https.conf /etc/nginx/sites-enabled/tripo3d.lens4web.com
+sudo install -o root -g root -m 0644 /var/www/tripo3d/deploy/ubuntu24/nginx-https.conf /etc/nginx/sites-enabled/tripo3d.lens4web.com
 sudo nginx -t
 sudo systemctl reload nginx
 curl --fail --silent --show-error https://tripo3d.lens4web.com/healthz
@@ -153,8 +153,8 @@ sudo /usr/bin/certbot renew \
 ```bash
 bash <<'SH'
 set -euo pipefail
-sudo install -o root -g root -m 0644 /opt/tripo3d/deploy/ubuntu24/tripo3d-cert-renew.service /etc/systemd/system/tripo3d-cert-renew.service
-sudo install -o root -g root -m 0644 /opt/tripo3d/deploy/ubuntu24/tripo3d-cert-renew.timer /etc/systemd/system/tripo3d-cert-renew.timer
+sudo install -o root -g root -m 0644 /var/www/tripo3d/deploy/ubuntu24/tripo3d-cert-renew.service /etc/systemd/system/tripo3d-cert-renew.service
+sudo install -o root -g root -m 0644 /var/www/tripo3d/deploy/ubuntu24/tripo3d-cert-renew.timer /etc/systemd/system/tripo3d-cert-renew.timer
 sudo systemctl daemon-reload
 sudo systemctl enable --now tripo3d-cert-renew.timer
 sudo systemctl list-timers tripo3d-cert-renew.timer --no-pager
@@ -191,7 +191,7 @@ sudo nginx -t
 
 Перед отправкой журналов скройте секреты и подписанные ссылки, если они встретятся. API-ключи и приватные сертификаты присылать не нужно.
 
-В исходном отчёте `certbot.service` имеет статус failed, а сертификат `dmz23.com` просрочен. Отчёт не устанавливает причину сбоя Certbot. Для выяснения:
+Если `certbot.service` имеет статус failed, причину покажут:
 
 ```bash
 sudo systemctl status certbot.service certbot.timer --no-pager
@@ -213,7 +213,7 @@ SH
 
 ## 8. Надёжное обновление работающего сервера (Staging + Atomic Swap + Откат)
 
-> **Примечание о путях и конфигурации:** в `deploy/ubuntu24/tripo3d.service` указан `WorkingDirectory=/var/www/tripo3d` (порт `3010`), тогда как в ранних шаблонах использовался `/opt/tripo3d`. Команды ниже **автоматически определяют** фактический `WorkingDirectory` и `PORT` из работающих системных конфигов, не перезаписывают `/etc/tripo3d.env` и `/etc/nginx/sites-enabled/*` и проверяют код до остановки боевого сервиса.
+> **Примечание о путях:** служба работает из `/var/www/tripo3d` на порту `3010`. Если сервер установлен по ранней версии инструкции, каталог может быть `/opt/tripo3d`. Команды ниже **автоматически определяют** фактический `WorkingDirectory` и `PORT`, не перезаписывают `/etc/tripo3d.env` и `/etc/nginx/sites-enabled/*` и проверяют код до остановки сервиса.
 
 ### Шаг 1. Сборка и загрузка архива с Mac
 

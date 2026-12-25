@@ -200,7 +200,7 @@ test('public SEO assets and localized HTML are available without an API key', as
     const response = await fetch(`${origin}/?lang=ru`);
     const html = await response.text();
     assert.equal(response.headers.get('content-language'), 'ru');
-    assert.match(html, /Подарите персонажу объём/);
+    assert.match(html, /3D-модель из изображения/);
     const structured = html.match(/id="structuredData">([^<]+)<\/script>/)[1];
     const hash = crypto.createHash('sha256').update(structured).digest('base64');
     assert.ok(response.headers.get('content-security-policy').includes(`'sha256-${hash}'`));

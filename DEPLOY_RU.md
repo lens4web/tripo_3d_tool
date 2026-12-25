@@ -6,14 +6,14 @@
 
 ## 1. Разместите файлы и установите зависимости
 
-Установите Node.js 24 LTS. Распакуйте архив в `/opt/tripo3d`, включая папки `deploy`, `assets`, `scripts` и скрытый файл `.env.example`. В архиве нет ключей, `node_modules` или посторонних данных сессий.
+Установите Node.js 24 LTS. Распакуйте архив в `/var/www/tripo3d`, включая папки `deploy`, `assets`, `scripts` и скрытый файл `.env.example`. В архиве нет ключей, `node_modules` или посторонних данных сессий.
 
 ```sh
-sudo useradd --system --home-dir /opt/tripo3d --shell /usr/sbin/nologin tripo3d
-cd /opt/tripo3d
+sudo useradd --system --home-dir /var/www/tripo3d --shell /usr/sbin/nologin tripo3d
+cd /var/www/tripo3d
 npm ci --omit=dev
-sudo chown -R root:tripo3d /opt/tripo3d
-sudo chmod -R g+rX,o-rwx /opt/tripo3d
+sudo chown -R root:tripo3d /var/www/tripo3d
+sudo chmod -R g+rX,o-rwx /var/www/tripo3d
 ```
 
 Если пользователь уже существует, повторять `useradd` не нужно. Установка Pillow на сервер не требуется: иконки и превью уже готовы.
@@ -21,7 +21,7 @@ sudo chmod -R g+rX,o-rwx /opt/tripo3d
 ## 2. Настройки службы
 
 ```sh
-sudo cp /opt/tripo3d/.env.example /etc/tripo3d.env
+sudo cp /var/www/tripo3d/.env.example /etc/tripo3d.env
 sudo chmod 600 /etc/tripo3d.env
 ```
 
@@ -39,7 +39,7 @@ API-ключи в этот файл добавлять не нужно. Если
 В `deploy/tripo3d.service` проверьте путь `/usr/bin/node` командой `command -v node`; при необходимости замените `ExecStart`. Node не должен находиться в домашней папке пользователя, к которой служба ограничивает доступ.
 
 ```sh
-sudo cp /opt/tripo3d/deploy/tripo3d.service /etc/systemd/system/tripo3d.service
+sudo cp /var/www/tripo3d/deploy/tripo3d.service /etc/systemd/system/tripo3d.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now tripo3d
 curl -fsS http://127.0.0.1:3000/healthz
@@ -56,7 +56,7 @@ DNS `tripo3d.lens4web.com` должен указывать на ваш серв�
 Для типичного Debian/Ubuntu:
 
 ```sh
-sudo cp /opt/tripo3d/deploy/nginx.conf /etc/nginx/sites-available/tripo3d
+sudo cp /var/www/tripo3d/deploy/nginx.conf /etc/nginx/sites-available/tripo3d
 sudoedit /etc/nginx/sites-available/tripo3d
 sudo ln -s /etc/nginx/sites-available/tripo3d /etc/nginx/sites-enabled/tripo3d
 sudo nginx -t

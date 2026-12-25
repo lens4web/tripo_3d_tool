@@ -16,7 +16,9 @@ class Element {
         this.value = '';
         this.files = [];
         this.dataset = {};
+        this.options = [];
     }
+    closest() { return this.box ??= new Element(); }
     get textContent() { return this._text ?? this.children.map(child => typeof child === 'string' ? child : child.textContent).join(''); }
     set textContent(value) { this._text = String(value); this.children = []; }
     addEventListener(type, listener) { this.listeners[type] = listener; }
@@ -27,29 +29,10 @@ class Element {
     click() {}
     showModal() { this.open = true; }
     close() { this.open = false; }
-    querySelectorAll() { return this.controls || []; }
 }
 
 function browser(mode, taskOverrides = {}) {
-    const ids = ['apiKey', 'pipelineCard', 'apiKeyCard', 'runBtn', 'logs', 'applyKeyBtn',
-        'changeKeyBtn', 'inputType', 'paramModelVersion', 'paramFaceLimit', 'paramFormat',
-        'paramTexture', 'paramBake', 'paramQuad', 'paramForceSymmetry', 'paramSegment',
-        'paramRetopology', 'paramPrintCheck', 'paramPrintRepair', 'paramPrintSize', 'printOptionsGroup',
-        'paramRig', 'paramRigType', 'paramRigSpec', 'paramAnimation', 'paramAnimateInPlace',
-        'rigControlsGroup', 'rigSpecField', 'rigOption', 'rigNote',
-        'paramTextureQuality', 'paramTextureSize', 'paramGeometryQuality', 'geometryQualityField',
-        'paramDelight', 'paramUpscale', 'upscaleOption', 'paramAutofix', 'paramSmartLowPoly', 'paramGenerateParts',
-        'singleInput', 'viewInputs', 'faceHint', 'costEstimate',
-        'uploadHeading', 'chooseImageLabel',
-        'imageFile', 'frontFile', 'leftFile', 'backFile', 'rightFile', 'intermediateResults',
-        'intermediateSection', 'resultContainer', 'pipelineStatus', 'connectionStatus', 'keyError',
-        'sourcePreview', 'sourceFileInfo', 'creditTotal', 'validationError', 'inputDescription', 'keyStateDot',
-        'modelInfoBtn', 'modelModal', 'closeModalBtn', 'closeModalFooterBtn', 'modelSummaryHint',
-        'jsonModal', 'jsonConfigBtn', 'closeJsonModalBtn', 'applyJsonBtn', 'copyJsonBtn',
-        'jsonConfigText', 'jsonError', 'jsonSuccess',
-        'usageHistoryBtn', 'historyModal', 'closeHistoryModalBtn', 'closeHistoryFooterBtn',
-        'refreshHistoryBtn', 'historyStatus', 'historyList',
-        'paramTexturePackaging', 'packagingOption', 'paramPivot', 'accountBalanceBadge'];
+    const ids = [...fs.readFileSync(require.resolve('./index.html'), 'utf8').matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
     const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
     elements.inputType.value = mode;
     elements.paramModelVersion.value = 'v3.1-20260211';
@@ -59,12 +42,13 @@ function browser(mode, taskOverrides = {}) {
     elements.paramBake.checked = true;
     elements.paramDelight.checked = true;
     elements.paramTextureQuality.value = 'standard';
+    elements.paramTextureModel.value = 'v3.5-20260815';
+    elements.paramImageModel.value = 'seedream_v5';
     elements.paramTextureSize.value = '4096';
     elements.paramGeometryQuality.value = 'standard';
     elements.paramRigType.value = 'biped';
     elements.paramRigSpec.value = 'mixamo';
     elements.paramPrintSize.value = '100';
-    elements.pipelineCard.controls = ids.filter(id => id.endsWith('File') || id === 'imageFile' || id.startsWith('param') || id === 'inputType').map(id => elements[id]);
     const picture = new File(['png'], 'character.png', { type: 'image/png' });
     if (mode === 'multiview') {
         elements.frontFile.files = [picture];
@@ -100,7 +84,10 @@ function browser(mode, taskOverrides = {}) {
         if (url.startsWith('/api/v3/account/usage/history?')) {
             return json({ items: [{ task_id: 't-1', type: 'image_to_model', model_version: 'v3.5-20261108', credits_consumed: 40, cost_amount: '0.40', created_at: '2026-12-06T12:00:00Z' }], has_more: false });
         }
-        if (url.startsWith('/api/v3/tasks/')) return json(tasks[url.split('/').pop()]);
+        if (url.startsWith('/api/v3/tasks/')) {
+            const task = tasks[url.split('/').pop()];
+            return json(typeof task === 'function' ? task() : task);
+        }
         if (url === '/api/v3/files') return json({ file_token: `file_${++uploads}` });
         assert.equal(options.headers['X-Tripo-Key'], undefined);
         assert.equal(options.headers.Authorization, undefined);
@@ -139,7 +126,7 @@ function browser(mode, taskOverrides = {}) {
             removeItem: key => storage.delete(key)
         },
         fetch: fetchMock, FormData, AbortSignal, URL: fakeURL, Response, Blob,
-        Date, setTimeout: () => 1, encodeURIComponent, console,
+        Date, setTimeout: callback => { setImmediate(callback); return 1; }, encodeURIComponent, console,
         alert: message => { throw new Error(`Unexpected alert: ${message}`); }
     };
     vm.runInNewContext(fs.readFileSync(require.resolve('./app.js'), 'utf8'), context);
@@ -179,22 +166,19 @@ for (const mode of ['side', 'tpose', 'multiview']) {
     });
 }
 
-test('changing output format clears and disables incompatible quad and rig settings', () => {
+test('changing output format switches off incompatible quad and rig settings', () => {
     const { elements } = browser('tpose');
     elements.paramQuad.checked = true;
     elements.paramRig.checked = true;
     elements.paramFormat.value = 'obj';
     elements.paramFormat.listeners.change();
-    assert.equal(elements.paramQuad.checked, false);
     assert.equal(elements.paramQuad.disabled, true);
-    assert.equal(elements.paramRig.checked, false);
     assert.equal(elements.paramRig.disabled, true);
     assert.match(elements.creditTotal.textContent, /45 credits/);
 
     elements.paramBake.checked = true;
     elements.paramFormat.value = 'stl';
     elements.paramFormat.listeners.change();
-    assert.equal(elements.paramBake.checked, false);
     assert.equal(elements.paramBake.disabled, true);
 
     // GLTF supports auto-rigging, and P2 allows native quad even on GLTF
@@ -288,7 +272,7 @@ test('API key goes only to the session endpoint and browser storage is cleared',
     assert.equal(elements.connectionStatus.className, 'connection-pill connected');
 });
 
-test('browser pipeline supports H3.5 Preview, upscale, retopology, and 3D print check/repair', async () => {
+test('browser pipeline supports H3.5, upscale, retopology, and 3D print check/repair', async () => {
     const { elements, calls } = browser('object', {
         print: {
             task_id: 'print_repaired',
@@ -320,7 +304,7 @@ test('browser pipeline supports H3.5 Preview, upscale, retopology, and 3D print 
     assert.equal(imgModelCall.payload.upscale, true);
 
     const decimateCall = calls.find(call => call.url.endsWith('mesh/decimate'));
-    assert.equal(decimateCall.payload.model, 'v3.0');
+    assert.equal(decimateCall.payload.model, 'v4.0');
     assert.equal(decimateCall.payload.smart_uv, true);
     assert.equal(decimateCall.payload.input, 'model');
 
@@ -347,7 +331,8 @@ test('print check without model_url keeps previous modelTaskId for conversion', 
 test('Gaussian Splat mode sends image-to-splat without convert or rig', async () => {
     const { elements, calls } = browser('splat');
     assert.match(elements.creditTotal.textContent, /30 credits/);
-    assert.equal(elements.paramModelVersion.disabled, true);
+    assert.equal(elements.modelSection.hidden, true);
+    assert.equal(elements.optionGroups.hidden, true);
     await elements.runBtn.listeners.click();
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, '/api/v3/generation/image-to-splat');
@@ -370,20 +355,19 @@ test('model guide modal opens and closes and modelSummaryHint reacts to model ch
 
     elements.modelInfoBtn.listeners.click();
     assert.equal(elements.modelModal.open, true);
+    assert.equal(elements.modelTableBody.children.length, Object.keys(P.MODEL_INFO).length);
     elements.closeModalBtn.listeners.click();
     assert.equal(elements.modelModal.open, false);
 });
 
 test('browser pipeline supports force symmetry, detailed texture, and mesh segmentation', async () => {
     const { elements, calls } = browser('object');
-    assert.equal(elements.rigOption.hidden, true);
-    assert.equal(elements.rigNote.hidden, true);
+    assert.equal(elements.rigGroup.hidden, true);
 
     elements.paramForceSymmetry.checked = true;
     elements.paramFormat.value = 'gltf';
     elements.paramFormat.listeners.change();
-    assert.equal(elements.paramQuad.checked, false);
-    assert.equal(elements.paramForceSymmetry.checked, false);
+    assert.equal(elements.paramQuad.disabled, true);
     assert.equal(elements.paramForceSymmetry.disabled, true);
 
     elements.paramFormat.value = 'fbx';
@@ -454,12 +438,11 @@ test('disabling texture turns off bake, delight, texture size and discounts cost
     elements.paramTexture.checked = false;
     elements.paramTexture.listeners.change();
 
-    assert.equal(elements.paramBake.checked, false);
     assert.equal(elements.paramBake.disabled, true);
-    assert.equal(elements.paramDelight.checked, false);
     assert.equal(elements.paramDelight.disabled, true);
-    assert.equal(elements.paramTextureQuality.disabled, true);
-    assert.equal(elements.paramTextureSize.disabled, true);
+    assert.equal(elements.textureModelField.hidden, true);
+    assert.equal(elements.textureQualityField.hidden, true);
+    assert.equal(elements.textureSizeField.hidden, true);
     assert.match(elements.creditTotal.textContent, /25 credits/);
 
     await elements.runBtn.listeners.click();
@@ -488,17 +471,86 @@ test('USD balance with frozen amount, usage history modal, and expired files err
     assert.equal(elements.logs.children.some(row => row.textContent.includes('7-day')), true);
 });
 
-test('object mode dynamically updates headings, upload prompt and generate button for universal props', () => {
+test('input modes show only the controls and hints they need', () => {
     const { elements } = browser('object');
-    assert.equal(elements.uploadHeading.textContent, I.translate('en', 'addObject'));
-    assert.equal(elements.chooseImageLabel.textContent, I.translate('en', 'chooseObjectImage'));
-    assert.equal(elements.runBtn.textContent, I.translate('en', 'generateModel'));
+    assert.equal(elements.inputDescription.textContent, I.translate('en', 'singleObjectHint'));
+    assert.equal(elements.imageModelField.hidden, true);
+    assert.equal(elements.paramAutofix.disabled, false);
 
     elements.inputType.value = 'side';
     elements.inputType.listeners.change();
-    assert.equal(elements.uploadHeading.textContent, I.translate('en', 'addCharacter'));
-    assert.equal(elements.chooseImageLabel.textContent, I.translate('en', 'chooseImage'));
-    assert.equal(elements.runBtn.textContent, I.translate('en', 'generate'));
+    assert.equal(elements.inputDescription.textContent, I.translate('en', 'characterHint'));
+    assert.equal(elements.imageModelField.hidden, false);
+    assert.equal(elements.rigGroup.hidden, false);
+    // multiview-to-model does not accept enable_image_autofix
+    assert.equal(elements.paramAutofix.disabled, true);
+});
+
+test('a temporary format change does not lose texture settings', async () => {
+    const { elements, calls } = browser('object');
+    elements.paramFormat.value = 'stl';
+    elements.paramFormat.listeners.change();
+    elements.paramTexture.checked = false;
+    elements.paramTexture.listeners.change();
+    elements.paramTexture.checked = true;
+    elements.paramTexture.listeners.change();
+    elements.paramFormat.value = 'fbx';
+    elements.paramFormat.listeners.change();
+    await elements.runBtn.listeners.click();
+    assert.equal(calls[0].payload.delight, true);
+    assert.equal(calls.at(-1).payload.bake, true);
+});
+
+test('S-v1.0 textures and the chosen T-pose image model reach the API and the estimate', async () => {
+    const { elements, calls } = browser('side');
+    elements.paramTextureQuality.value = 'extreme';
+    elements.paramTextureModel.value = 'S-v1.0-20261209';
+    elements.paramTextureModel.listeners.change();
+    assert.equal(elements.paramTextureQuality.value, 'standard');
+    elements.paramImageModel.value = 'banana_pro';
+    elements.paramImageModel.listeners.change();
+    // T-pose 15 + views 10 + H3.1 30 + convert 5
+    assert.match(elements.creditTotal.textContent, /60 credits/);
+    await elements.runBtn.listeners.click();
+    assert.equal(calls[0].payload.model, 'banana_pro');
+    const model = calls.find(call => call.url.endsWith('multiview-to-model')).payload;
+    assert.equal(model.texture_version, 'S-v1.0-20261209');
+    assert.equal(model.texture_quality, 'standard');
+});
+
+test('an animation that does not fit the detected skeleton is skipped, not fatal', async () => {
+    const { elements, calls } = browser('tpose', { check: { task_id: 'check', status: 'success', output: { riggable: true, rig_type: 'quadruped' } } });
+    elements.paramRig.checked = true;
+    elements.paramRigType.value = 'auto';
+    elements.paramAnimation.value = 'preset:idle';
+    elements.paramRig.listeners.change();
+    await elements.runBtn.listeners.click();
+    assert.equal(calls.find(call => call.url.endsWith('animations/rig')).payload.rig_type, 'quadruped');
+    assert.equal(calls.some(call => call.url.endsWith('animations/retarget')), false);
+    assert.equal(calls.at(-1).url, '/api/v3/models/convert');
+    assert.equal(calls.at(-1).payload.input, 'rig');
+
+    elements.paramRigType.value = 'avian';
+    elements.paramRigType.listeners.change();
+    assert.equal(elements.animationField.hidden, true);
+    assert.equal(elements.paramAnimation.value, '');
+});
+
+test('JSON settings are checked before they change the form and JSON-only fields are kept', async () => {
+    const { elements, calls } = browser('object');
+    const apply = config => {
+        elements.jsonConfigText.value = JSON.stringify(config);
+        elements.applyJsonBtn.listeners.click();
+    };
+    apply({ model: 'P2-20260801', format: 'dwg' });
+    assert.match(elements.jsonError.textContent, /format: dwg/);
+    assert.equal(elements.paramModelVersion.value, 'v3.1-20260211');
+
+    apply({ model: 'v3.5-20261108', quad: true, texture_alignment: 'geometry', face_limit: null });
+    assert.match(elements.jsonSuccess.textContent, /quad/);
+    await elements.runBtn.listeners.click();
+    assert.equal(calls[0].payload.quad, undefined);
+    assert.equal(calls[0].payload.texture_alignment, 'geometry');
 });
 
 test('enabling parts generation disables texture and quad options', () => {
@@ -506,9 +558,7 @@ test('enabling parts generation disables texture and quad options', () => {
     elements.paramGenerateParts.checked = true;
     elements.paramGenerateParts.listeners.change();
 
-    assert.equal(elements.paramTexture.checked, false);
     assert.equal(elements.paramTexture.disabled, true);
-    assert.equal(elements.paramQuad.checked, false);
     assert.equal(elements.paramQuad.disabled, true);
 });
 
@@ -516,7 +566,7 @@ test('FBX texture packaging, pivot placement, USDZ and 3MF are supported', async
     const { elements, calls } = browser('object');
     elements.paramFormat.value = 'fbx';
     elements.paramFormat.listeners.change();
-    assert.equal(elements.packagingOption.hidden, false);
+    assert.equal(elements.paramTexturePackaging.closest().hidden, false);
     assert.equal(elements.paramTexturePackaging.disabled, false);
 
     elements.paramTexturePackaging.checked = true;
@@ -531,12 +581,50 @@ test('FBX texture packaging, pivot placement, USDZ and 3MF are supported', async
 
     elements.paramFormat.value = 'usdz';
     elements.paramFormat.listeners.change();
-    assert.equal(elements.packagingOption.hidden, true);
+    assert.equal(elements.paramTexturePackaging.closest().hidden, true);
     assert.equal(elements.paramBake.disabled, false);
 
     elements.paramFormat.value = '3mf';
     elements.paramFormat.listeners.change();
-    assert.equal(elements.packagingOption.hidden, true);
+    assert.equal(elements.paramTexturePackaging.closest().hidden, true);
     assert.equal(elements.paramBake.disabled, true);
-    assert.equal(elements.paramBake.checked, false);
+});
+
+test('polling survives dropped connections and unknown statuses', async () => {
+    let requests = 0;
+    const { elements, calls } = browser('object', {
+        model: () => {
+            requests++;
+            if (requests === 1) throw new TypeError('fetch failed');
+            if (requests === 2) return { task_id: 'model', status: 'unknown' };
+            return { task_id: 'model', status: 'success', output: { model_url: 'https://cdn.tripo3d.ai/model.glb' } };
+        }
+    });
+    await elements.runBtn.listeners.click();
+    assert.equal(requests, 3);
+    assert.equal(calls.at(-1).url, '/api/v3/models/convert');
+    assert.equal(elements.pipelineStatus.className, 'status-pill complete');
+
+    const failing = browser('object', { model: () => { throw new TypeError('fetch failed'); } });
+    await failing.elements.runBtn.listeners.click();
+    assert.equal(failing.elements.pipelineStatus.className, 'status-pill failed');
+});
+
+test('the page offers exactly the models and options the catalogue supports', () => {
+    const html = fs.readFileSync(require.resolve('./index.html'), 'utf8');
+    const select = id => html.match(new RegExp(`<select id="${id}"[\\s\\S]*?</select>`))[0];
+    const values = id => [...select(id).matchAll(/<option value="([^"]*)"/g)].map(match => match[1]).sort();
+    assert.deepEqual(values('paramModelVersion'), Object.keys(P.MODEL_INFO).sort());
+    assert.match(select('paramModelVersion'), new RegExp(`value="${P.DEFAULT_MODEL}" selected`));
+    assert.deepEqual(values('paramTextureModel'), Object.keys(P.TEXTURE_MODELS).sort());
+    assert.deepEqual(values('paramImageModel'), Object.keys(P.IMAGE_MODELS).sort());
+    for (const [id, { credits }] of Object.entries(P.IMAGE_MODELS)) {
+        assert.ok(select('paramImageModel').split('\n').some(line => line.includes(`value="${id}"`) && line.includes(`"count":${credits}}`)), id);
+    }
+    assert.deepEqual(values('inputType'), [...P.INPUT_TYPES].sort());
+    assert.deepEqual(values('paramFormat'), [...P.FORMATS].sort());
+    assert.deepEqual(values('paramTextureQuality'), [...P.TEXTURE_QUALITIES].sort());
+    assert.deepEqual(values('paramRigType'), [...P.RIG_TYPES].sort());
+    assert.deepEqual(values('paramRigSpec'), [...P.RIG_SPECS].sort());
+    assert.deepEqual(values('paramAnimation'), ['', ...P.ANIMATION_PRESETS].sort());
 });

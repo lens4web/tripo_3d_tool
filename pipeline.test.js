@@ -19,15 +19,15 @@ test('all five input modes validate the files they actually need including WebP'
     assert.throws(() => P.validateSettings(base, { single: { type: 'image/png', size: P.MAX_IMAGE_BYTES + 1 } }), /20 MB/);
 });
 
-test('retired H2.5 is rejected and H3.5 Preview & P-series constraints are enforced', () => {
+test('retired H2.5 is rejected and H3.5 & P-series constraints are enforced', () => {
     assert.throws(() => P.validateSettings({ ...base, model: 'v2.5-20250123' }, { single: image }), /retired/);
     assert.throws(() => P.estimateCredits({ ...base, model: 'v2.5-20250123' }), /retired/);
 
-    assert.deepEqual(P.faceRange('v3.5-20261108', false, 'standard'), [1, 2000000]);
-    assert.deepEqual(P.faceRange('v3.5-20261108', false, 'detailed'), [1, 5000000]);
+    assert.deepEqual(P.faceRange({ model: 'v3.5-20261108' }), [1, 2000000]);
+    assert.deepEqual(P.faceRange({ model: 'v3.5-20261108', geometryQuality: 'detailed' }), [1, 5000000]);
     assert.doesNotThrow(() => P.validateSettings({ ...base, model: 'v3.5-20261108', geometryQuality: 'detailed', faceLimit: '5000000', upscale: true }, { single: image }));
     assert.throws(() => P.validateSettings({ ...base, model: 'v3.5-20261108', geometryQuality: 'detailed', faceLimit: '5000001' }, { single: image }), /5000000/);
-    assert.throws(() => P.validateSettings({ ...base, model: 'v3.5-20261108', quad: true }, { single: image }), /H3\.5 Preview does not support quad/);
+    assert.throws(() => P.validateSettings({ ...base, model: 'v3.5-20261108', quad: true }, { single: image }), /H3\.5 does not support quad/);
     assert.throws(() => P.validateSettings({ ...base, model: 'v3.1-20260211', upscale: true }, { single: image }), /only supported on H3\.5/);
 
     assert.throws(() => P.validateSettings({ ...base, model: 'P1-20260311', faceLimit: '49' }, { single: image }), /50/);
@@ -83,8 +83,9 @@ test('V3 payloads cover H3.5 upscale, splat, retopology, print-autofix, rig, ret
         input: 'img-tok', model_seed: 123, external_task_id: 'ext-1'
     });
     assert.deepEqual(P.retopologyPayload('m-task', { quad: true, faceLimit: '6000', texture: true }), {
-        input: 'm-task', model: 'v3.0', smart_uv: true, bake: true, quad: true, face_limit: 6000
+        input: 'm-task', model: 'v4.0', smart_uv: true, bake: true, quad: true, face_limit: 6000
     });
+    assert.equal(P.retopologyPayload('m-task', { quad: true, faceLimit: '25000' }).face_limit, 25000);
     assert.deepEqual(P.printAutofixPayload('m-task', { printRepair: true, printSize: 150 }), {
         input: 'm-task', model: 'default', autofix_3d_printer: true, max_size_3d_printer: 150
     });
@@ -145,7 +146,7 @@ test('task URLs and cost estimates use current V3 pricing rules', () => {
     assert.equal(P.estimateCredits({ ...base, model: 'P2-20260801', inputType: 'multiview', quad: true }).total, 115);
     // H3.1 quad adds +5 generation quad + 10 quad convert = 5+10+30+5+10 = 60
     assert.equal(P.estimateCredits({ ...base, quad: true }).total, 60);
-    // H3.5 Preview pricing: 40 base + 15 detailed geometry + 30 parts (no texture) = 30+15+30 = 75 + 5 convert + 15 side/mv = 95
+    // H3.5 pricing: 40 base + 15 detailed geometry + 30 parts (no texture) = 30+15+30 = 75 + 5 convert + 15 side/mv = 95
     assert.equal(P.estimateCredits({ ...base, inputType: 'object', model: 'v3.5-20261108' }).total, 45);
     assert.equal(P.estimateCredits({ ...base, inputType: 'object', model: 'v3.5-20261108', geometryQuality: 'detailed' }).total, 60);
     assert.equal(P.estimateCredits({ ...base, inputType: 'object', model: 'v3.5-20261108', generateParts: true }).total, 65);
@@ -234,8 +235,8 @@ test('JSON configuration parses snake_case and camelCase and exports cleanly', (
 });
 
 test('P2 quad face ranges and rigging validations follow documented constraints', () => {
-    assert.deepEqual(P.faceRange('P2-20260801', false), [48, 50000]);
-    assert.deepEqual(P.faceRange('P2-20260801', true), [48, 25000]);
+    assert.deepEqual(P.faceRange({ model: 'P2-20260801' }), [48, 50000]);
+    assert.deepEqual(P.faceRange({ model: 'P2-20260801', quad: true }), [48, 25000]);
     assert.throws(() => P.validateSettings({ ...base, model: 'P1-20260311', quad: true }, { single: image }), /P1 does not support quad topology/);
     assert.throws(() => P.validateSettings({ ...base, format: 'obj', autoRig: true }, { single: image }), /Auto-rigging requires FBX or GLTF/);
     assert.throws(() => P.validateSettings({ ...base, model: 'P2-20260801', quad: true, faceLimit: '25001' }, { single: image }), /25000/);
@@ -247,4 +248,46 @@ test('multiview links support nested results and only approved Tripo hosts', () 
     assert.equal(P.resultUrl({ generate_multiview_image: { front_view_url: url } }, 'front_view_url'), url);
     assert.throws(() => P.resultUrl({ model_url: 'javascript:alert(1)' }, 'model_url'), /supported Tripo/);
     assert.throws(() => P.resultUrl({ model_url: 'https://evil.test/file.glb' }, 'model_url'), /supported Tripo/);
+});
+
+test('texture and image models follow the documented catalogue', () => {
+    const textured = { ...base, textureModel: 'S-v1.0-20261209' };
+    assert.equal(P.imageToModelPayload('t', textured).texture_version, 'S-v1.0-20261209');
+    assert.doesNotThrow(() => P.validateSettings(textured, { single: image }));
+    for (const textureQuality of ['fast', 'detailed', 'extreme']) {
+        assert.throws(() => P.validateSettings({ ...textured, textureQuality }, { single: image }), /standard quality only/);
+    }
+    assert.doesNotThrow(() => P.validateSettings({ ...textured, texture: false, textureQuality: 'extreme' }, { single: image }));
+
+    assert.deepEqual(P.posePayload('t'), { input: 't', template: 't_pose', model: 'seedream_v5' });
+    assert.deepEqual(P.posePayload('t', { imageModel: 'banana' }), { input: 't', template: 't_pose', model: 'banana', size: '1024x1024' });
+    assert.equal(P.estimateCredits({ ...base, imageModel: 'chat_image_2' }).image, 10);
+    // The model is irrelevant when no T-pose is created
+    assert.equal(P.estimateCredits({ ...base, inputType: 'tpose', imageModel: 'banana_pro' }).image, 0);
+    assert.throws(() => P.validateSettings({ ...base, imageModel: 'chat_image_1' }, { single: image }), /Unsupported image model/);
+    // enable_image_autofix exists only on image-to-model
+    assert.equal(P.imageToModelPayload('t', { ...base, enableImageAutofix: true }).enable_image_autofix, true);
+    assert.equal(P.modelPayload([], { ...base, enableImageAutofix: true }).enable_image_autofix, undefined);
+});
+
+test('auto-rig keeps generated models within 100,000 faces unless retopology follows', () => {
+    const rigged = { ...base, model: 'v3.5-20261108', autoRig: true, faceLimit: '' };
+    assert.deepEqual(P.faceRange(rigged), [1, 100000]);
+    assert.equal(P.modelPayload([], rigged).face_limit, 100000);
+    assert.throws(() => P.validateSettings({ ...rigged, faceLimit: '100001' }, { single: image }), /100000/);
+    assert.deepEqual(P.faceRange({ ...rigged, retopology: true }), [1, 2000000]);
+    assert.equal(P.modelPayload([], { ...rigged, retopology: true }).face_limit, undefined);
+    // P-series and quad defaults are already below the limit; props are never rigged
+    assert.equal(P.modelPayload([], { ...rigged, model: 'P2-20260801' }).face_limit, undefined);
+    assert.equal(P.modelPayload([], { ...rigged, model: 'v3.1-20260211', quad: true }).face_limit, undefined);
+    assert.deepEqual(P.faceRange({ ...rigged, inputType: 'object' }), [1, 2000000]);
+});
+
+test('animation presets are limited to their own skeleton type', () => {
+    assert.deepEqual(P.animationsFor('quadruped'), ['preset:quadruped:walk']);
+    assert.deepEqual(P.animationsFor('avian'), []);
+    assert.equal(P.animationsFor('biped').includes('preset:quadruped:walk'), false);
+    const rigged = { ...base, autoRig: true, rigType: 'quadruped', animation: 'preset:idle' };
+    assert.throws(() => P.validateSettings(rigged, { single: image }), /does not match the rig type/);
+    assert.doesNotThrow(() => P.validateSettings({ ...rigged, animation: 'preset:quadruped:walk' }, { single: image }));
 });

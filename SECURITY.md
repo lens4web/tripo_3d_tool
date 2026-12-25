@@ -1,6 +1,6 @@
 # Security review
 
-Updated 2026-12-07 for the public repository `lens4web/tripo_3d_tool` and public deployment https://tripo3d.lens4web.com. This documents source architecture, dependency audit, infrastructure defense-in-depth, and local security verification.
+Updated 2026-12-25 for the public repository `lens4web/tripo_3d_tool` and public deployment https://tripo3d.lens4web.com. This documents source architecture, dependency audit, infrastructure defense-in-depth, and local security verification.
 
 ## Public repository safety audit
 
@@ -26,7 +26,7 @@ Updated 2026-12-07 for the public repository `lens4web/tripo_3d_tool` and public
 - Public assets are explicitly allowlisted. Keys, environment files, application source, data.json and Git metadata are not served. API/private responses use no-store. The UI reads no session token and only language/theme preferences are stored in localStorage.
 - Upload bodies are capped at 21 MB including multipart framing; JSON at 1 MB and session requests at 1 KB. API responses are capped at 2 MB and requests time out after 120 seconds. Tripo validates image contents; browser image checks are convenience checks.
 - API calls are limited to 180 requests/minute/IP, plus 25 task-creation/upload requests per five minutes/IP. nginx adds request limiting. Limits are in memory and reset on restart; use one Node process.
-- Downloads allow HTTPS only on cdn.tripo3d.ai, its subdomains and the observed storage host tripo-data.rg1.data.tripo3d.com. Credentials and non-default ports are forbidden. Each redirect is validated. Files are limited to 150 MB, six concurrent downloads and 180 seconds; requests abort on client disconnect.
+- Downloads allow HTTPS only on tripo3d.ai, tripo3d.com and their subdomains (results come from cdn.tripo3d.ai and tripo-data.rg1.data.tripo3d.com). Credentials and non-default ports are forbidden. Each redirect is validated. Files are limited to 150 MB, six concurrent downloads and 180 seconds; requests abort on client disconnect.
 - Files are attachments, with nosniff. PNG/JPEG/WebP MIME types are preserved; other files use application/octet-stream to prevent executable HTML/SVG delivery on the app origin.
 - nginx access logging is disabled to avoid logging signed file URLs. Error logs can still include request URIs and must remain limited to server administrators. Neither application nor configuration logs credential headers/bodies.
 - systemd runs the app as an unprivileged user with a read-only application directory, disabled core dumps and process/filesystem restrictions. data.json, local credentials, dependencies and system files are excluded from Git/release archives.

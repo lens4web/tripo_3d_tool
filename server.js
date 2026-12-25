@@ -108,7 +108,7 @@ function createApp(options = {}) {
             '/generation/image-to-model', '/generation/multiview-to-model',
             '/generation/text-to-image', '/generation/text-to-model',
             '/generation/image-to-splat', '/generation/edit-multiview',
-            '/models/convert', '/models/texture', '/models/import', '/models/refine', '/models/stylize',
+            '/models/convert', '/models/texture', '/models/import',
             '/animations/rig-check', '/animations/rig', '/animations/retarget',
             '/mesh/uv', '/mesh/decimate', '/mesh/segment', '/mesh/smartsegment', '/mesh/complete',
             '/mesh/print-autofix'
