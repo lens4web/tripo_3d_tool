@@ -125,4 +125,8 @@ Templates are in `deploy/` and `deploy/ubuntu24/`. Step-by-step guides in Russia
 | `*.test.js` | Offline tests |
 | `AI_CONTEXT.md` | Technical notes for maintainers and AI assistants |
 
+## License
+
+[MIT](LICENSE). You are free to use, change and sell this code. Tripo API usage follows Tripo's own terms.
+
 Tripo is a trademark of its respective owner.
