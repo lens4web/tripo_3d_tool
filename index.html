@@ -73,26 +73,27 @@
                         <p class="form-error" id="keyError" role="alert" hidden></p>
                     </section>
                     <section class="card configuration-card" id="pipelineCard" hidden aria-labelledby="settingsHeading">
-                        <div class="section-heading"><span class="section-number">01</span><div><h2 id="settingsHeading" data-i18n="setup">Set up your generation</h2><p data-i18n="setupHint">Choose the starting point and the final output.</p></div><div class="key-controls"><span class="api-state-dot connected" aria-hidden="true"></span><span id="accountBalanceBadge" class="balance-badge" hidden></span><button id="jsonConfigBtn" class="button-quiet" type="button" data-i18n="jsonConfig">JSON config</button><button id="changeKeyBtn" class="button-quiet" type="button" data-i18n="disconnect">Disconnect key</button></div></div>
+                        <div class="section-heading"><span class="section-number">01</span><div><h2 id="settingsHeading" data-i18n="setup">Set up your generation</h2><p data-i18n="setupHint">Choose the starting point and the final output.</p></div><div class="key-controls"><span class="api-state-dot connected" aria-hidden="true"></span><span id="accountBalanceBadge" class="balance-badge" hidden></span><button id="usageHistoryBtn" class="button-quiet" type="button" data-i18n="usageHistory">Usage history</button><button id="jsonConfigBtn" class="button-quiet" type="button" data-i18n="jsonConfig">JSON config</button><button id="changeKeyBtn" class="button-quiet" type="button" data-i18n="disconnect">Disconnect key</button></div></div>
                         <div class="grid settings-grid">
                             <div class="field"><label for="inputType" data-i18n="startingPoint">Starting point</label><select id="inputType">
                                 <option value="object" data-i18n="singleObject">Single object / prop → direct 3D</option>
                                 <option value="side" data-i18n="anyPose">Any pose → create a T-pose</option>
                                 <option value="tpose" data-i18n="tposeMode">T-pose / A-pose → create views</option>
                                 <option value="multiview" data-i18n="viewsMode">Separate views → create model</option>
+                                <option value="splat" data-i18n="splatMode">Single image → Gaussian Splat (.splat)</option>
                             </select></div>
                             <div class="field"><div class="field-header"><label for="paramModelVersion" data-i18n="model">Generation model</label><button type="button" id="modelInfoBtn" class="info-btn" aria-label="Model guide" data-i18n-aria-label="modelGuide">ℹ</button></div><select id="paramModelVersion">
-                                <option value="v3.1-20260211" data-i18n="standard" data-i18n-prefix="H3.1 · ">H3.1 · Standard</option>
+                                <option value="v3.5-20261108" data-i18n="previewTier" data-i18n-prefix="H3.5 · ">H3.5 · Preview</option>
+                                <option value="v3.1-20260211" selected data-i18n="standard" data-i18n-prefix="H3.1 · ">H3.1 · Standard</option>
                                 <option value="v3.0-20250812">H3.0</option>
-                                <option value="v2.5-20250123">H2.5</option>
                                 <option value="P2-20260801" data-i18n="premium" data-i18n-prefix="P2 · ">P2 · Premium</option>
                                 <option value="P1-20260311" data-i18n="premium" data-i18n-prefix="P1 · ">P1 · Premium</option>
                             </select><p id="modelSummaryHint" class="helper"></p></div>
                             <div class="field" id="geometryQualityField"><label for="paramGeometryQuality" data-i18n="geometryQuality">Geometry detail</label><select id="paramGeometryQuality">
                                 <option value="standard" selected data-i18n="geometryQualityStandard">Standard (balanced)</option>
-                                <option value="detailed" data-i18n="geometryQualityDetailed">Detailed / Ultra (+20 credits)</option>
-                            </select><span class="helper" data-i18n="geometryQualityHint">Ultra mode provides higher polycount (up to 2M for H3.1).</span></div>
-                            <div class="field"><label for="paramFaceLimit"><span data-i18n="maxFaces">Maximum faces</span> <span class="label-note" data-i18n="optional">optional</span></label><input type="number" id="paramFaceLimit" min="1" step="1" value="8000" placeholder="Adaptive" data-i18n-placeholder="adaptive"><span id="faceHint" class="helper"></span></div>
+                                <option value="detailed" data-i18n="geometryQualityDetailed">Detailed / Ultra (+15–20 credits)</option>
+                            </select><span class="helper" data-i18n="geometryQualityHint">Ultra mode provides higher polycount (up to 5M for H3.5, 2M for H3.1).</span></div>
+                            <div class="field"><label for="paramFaceLimit"><span data-i18n="maxFaces">Maximum faces</span> <span class="label-note" data-i18n="optional">optional</span></label><input type="number" id="paramFaceLimit" min="1" step="1" value="" placeholder="Adaptive" data-i18n-placeholder="adaptive"><span id="faceHint" class="helper"></span></div>
                             <div class="field"><label for="paramFormat" data-i18n="format">Export format</label><select id="paramFormat">
                                 <option value="fbx">FBX · Mixamo</option>
                                 <option value="gltf">GLTF · Web</option>
@@ -109,8 +110,8 @@
                             </select><span class="helper" data-i18n="textureQualityHint">Fidelity of generated textures.</span></div>
                             <div class="field"><label for="paramTextureSize" data-i18n="textureSize">Texture resolution</label><select id="paramTextureSize">
                                 <option value="1024" data-i18n="textureSize1k">1024 · Web / Three.js</option>
-                                <option value="2048" selected data-i18n="textureSize2k">2048 · Standard 2K</option>
-                                <option value="4096" data-i18n="textureSize4k">4096 · Ultra 4K</option>
+                                <option value="2048" data-i18n="textureSize2k">2048 · Standard 2K (+5 credits)</option>
+                                <option value="4096" selected data-i18n="textureSize4k">4096 · Ultra 4K (default)</option>
                             </select><span class="helper" data-i18n="textureSizeHint">Resolution for baked texture maps.</span></div>
                         </div>
                         <div class="toggle-grid">
@@ -119,41 +120,113 @@
                             <label class="toggle-option" id="packagingOption"><input type="checkbox" id="paramTexturePackaging"><span><strong data-i18n="texturePackaging">FBX texture bundle</strong><small data-i18n="texturePackagingHint">Package FBX and separate texture images into a .zip archive</small></span></label>
                             <label class="toggle-option"><input type="checkbox" id="paramPivot"><span><strong data-i18n="pivotToCenterBottom">Center pivot at bottom</strong><small data-i18n="pivotToCenterBottomHint">Place origin at bottom center of model bounding box (ideal for props &amp; objects)</small></span></label>
                             <label class="toggle-option"><input type="checkbox" id="paramDelight" checked><span><strong data-i18n="delight">Delight textures</strong><small data-i18n="delightHint">Removes baked lighting from input images</small></span></label>
-                            <label class="toggle-option"><input type="checkbox" id="paramQuad"><span><strong data-i18n="quad">Quad topology</strong><small data-i18n="quadHint">Available for FBX export</small></span></label>
-                            <label class="toggle-option"><input type="checkbox" id="paramForceSymmetry"><span><strong data-i18n="forceSymmetry">Force symmetry</strong><small data-i18n="forceSymmetryHint">Enforce bilateral symmetry on quad mesh</small></span></label>
+                            <label class="toggle-option" id="upscaleOption"><input type="checkbox" id="paramUpscale"><span><strong data-i18n="upscaleToggle">Input upscaling (H3.5)</strong><small data-i18n="upscaleToggleHint">Upscale low-resolution source images before generation (H3.5 only)</small></span></label>
+                            <label class="toggle-option"><input type="checkbox" id="paramQuad"><span><strong data-i18n="quad">Quad topology</strong><small data-i18n="quadHint">Native on P2; FBX conversion on H3.1/H3.0</small></span></label>
+                            <label class="toggle-option"><input type="checkbox" id="paramForceSymmetry"><span><strong data-i18n="forceSymmetry">Force symmetry</strong><small data-i18n="forceSymmetryHint">Enforce bilateral symmetry on FBX quad mesh</small></span></label>
                             <label class="toggle-option"><input type="checkbox" id="paramSegment"><span><strong data-i18n="segmentParts">Segment parts</strong><small data-i18n="segmentPartsHint">Split into separate components (+40 credits)</small></span></label>
+                            <label class="toggle-option"><input type="checkbox" id="paramRetopology"><span><strong data-i18n="retopologyToggle">Retopology v3.0 &amp; Smart UV</strong><small data-i18n="retopologyToggleHint">Reduce polycount with clean UV unwrap (+35–40 credits)</small></span></label>
+                            <label class="toggle-option"><input type="checkbox" id="paramPrintCheck"><span><strong data-i18n="printCheckToggle">3D print check</strong><small data-i18n="printCheckToggleHint">Check watertightness, manifold geometry &amp; thin walls (free)</small></span></label>
                             <label class="toggle-option"><input type="checkbox" id="paramAutofix"><span><strong data-i18n="autofix">AI image autofix</strong><small data-i18n="autofixHint">Enhance input resolution and contrast before 3D generation</small></span></label>
                             <label class="toggle-option"><input type="checkbox" id="paramSmartLowPoly"><span><strong data-i18n="smartLowPoly">Smart Low-Poly</strong><small data-i18n="smartLowPolyHint">Clean, hand-crafted style topology (+10 credits)</small></span></label>
-                            <label class="toggle-option"><input type="checkbox" id="paramGenerateParts"><span><strong data-i18n="generateParts">Generate editable parts</strong><small data-i18n="generatePartsHint">Splits components directly during generation (+20 credits)</small></span></label>
-                            <label class="toggle-option" id="rigOption"><input type="checkbox" id="paramRig"><span><strong data-i18n="autoRig">Auto-rig skeleton</strong><small data-i18n="autoRigHint">Rig v3.0 humanoid skeleton for FBX &amp; GLTF</small></span></label>
+                            <label class="toggle-option"><input type="checkbox" id="paramGenerateParts"><span><strong data-i18n="generateParts">Generate editable parts</strong><small data-i18n="generatePartsHint">Splits components directly during H-series generation</small></span></label>
+                            <label class="toggle-option" id="rigOption"><input type="checkbox" id="paramRig"><span><strong data-i18n="autoRig">Auto-rig skeleton</strong><small data-i18n="autoRigHint">Rig v3.0 skeleton for FBX &amp; GLTF (+25 credits)</small></span></label>
                         </div>
-                        <div class="field" id="rigSpecField" hidden style="margin-bottom: 18px; max-width: 320px;">
-                            <label for="paramRigSpec" data-i18n="rigSpec">Rig skeleton convention</label>
-                            <select id="paramRigSpec">
-                                <option value="mixamo" selected>Mixamo</option>
-                                <option value="tripo">Tripo Native</option>
-                                <option value="actorcore">ActorCore</option>
-                                <option value="unity">Unity Humanoid</option>
-                                <option value="unreal">Unreal Mannequin</option>
-                                <option value="vrm">VRM 1.0</option>
-                            </select>
-                            <span class="helper" data-i18n="rigSpecHint">Target bone naming convention for your 3D engine.</span>
+                        <div class="sub-options-panel" id="printOptionsGroup" hidden>
+                            <div class="grid settings-grid">
+                                <div class="field">
+                                    <label class="toggle-option">
+                                        <input type="checkbox" id="paramPrintRepair">
+                                        <span>
+                                            <strong data-i18n="printRepairToggle">Auto-repair mesh for printing</strong>
+                                            <small data-i18n="printRepairToggleHint">Attempt automatic geometry repair (+10 credits only if repaired)</small>
+                                        </span>
+                                    </label>
+                                </div>
+                                <div class="field">
+                                    <label for="paramPrintSize" data-i18n="printSize">Target print size (mm)</label>
+                                    <input type="number" id="paramPrintSize" min="10" max="2000" step="1" value="100">
+                                    <span class="helper" data-i18n="printSizeHint">Longest edge in mm used to evaluate walls thinner than 1 mm.</span>
+                                </div>
+                            </div>
                         </div>
-                        <p class="info-note" id="rigNote" data-i18n="rigNote">FBX and GLTF support humanoid skeletal auto-rigging with Rig v3.0 (Mixamo convention).</p>
+                        <div class="sub-options-panel" id="rigControlsGroup" hidden>
+                            <div class="grid settings-grid">
+                                <div class="field" id="rigTypeField">
+                                    <label for="paramRigType" data-i18n="rigType">Rig topology</label>
+                                    <select id="paramRigType">
+                                        <option value="biped" selected data-i18n="rigTypeBiped">Biped (Humanoid)</option>
+                                        <option value="auto" data-i18n="rigTypeAuto">Auto (from rig-check)</option>
+                                        <option value="quadruped" data-i18n="rigTypeQuadruped">Quadruped</option>
+                                        <option value="avian" data-i18n="rigTypeAvian">Avian / Winged</option>
+                                        <option value="serpentine" data-i18n="rigTypeSerpentine">Serpentine</option>
+                                        <option value="aquatic" data-i18n="rigTypeAquatic">Aquatic</option>
+                                        <option value="hexapod" data-i18n="rigTypeHexapod">Hexapod</option>
+                                        <option value="octopod" data-i18n="rigTypeOctopod">Octopod</option>
+                                        <option value="others" data-i18n="rigTypeOthers">Others</option>
+                                    </select>
+                                    <span class="helper" data-i18n="rigTypeHint">Select skeleton topology or detect via rig-check.</span>
+                                </div>
+                                <div class="field" id="rigSpecField">
+                                    <label for="paramRigSpec" data-i18n="rigSpec">Rig skeleton convention</label>
+                                    <select id="paramRigSpec">
+                                        <option value="mixamo" selected>Mixamo</option>
+                                        <option value="tripo">Tripo Native</option>
+                                        <option value="actorcore">ActorCore</option>
+                                        <option value="unity">Unity Humanoid</option>
+                                        <option value="unreal">Unreal Mannequin</option>
+                                        <option value="vrm">VRM 1.0</option>
+                                    </select>
+                                    <span class="helper" data-i18n="rigSpecHint">Target bone naming convention for your 3D engine (biped only).</span>
+                                </div>
+                                <div class="field" id="animationField">
+                                    <label for="paramAnimation" data-i18n="animationPreset">Animation retargeting</label>
+                                    <select id="paramAnimation">
+                                        <option value="" selected data-i18n="animationNone">None (static rig)</option>
+                                        <option value="preset:idle">Biped · Idle (+10)</option>
+                                        <option value="preset:walk">Biped · Walk (+10)</option>
+                                        <option value="preset:run">Biped · Run (+10)</option>
+                                        <option value="preset:jump">Biped · Jump (+10)</option>
+                                        <option value="preset:climb">Biped · Climb (+10)</option>
+                                        <option value="preset:dive">Biped · Dive (+10)</option>
+                                        <option value="preset:slash">Biped · Slash (+10)</option>
+                                        <option value="preset:shoot">Biped · Shoot (+10)</option>
+                                        <option value="preset:hurt">Biped · Hurt (+10)</option>
+                                        <option value="preset:fall">Biped · Fall (+10)</option>
+                                        <option value="preset:turn">Biped · Turn (+10)</option>
+                                        <option value="preset:quadruped:walk">Quadruped · Walk (+10)</option>
+                                        <option value="preset:hexapod:walk">Hexapod · Walk (+10)</option>
+                                        <option value="preset:octopod:walk">Octopod · Walk (+10)</option>
+                                        <option value="preset:serpentine:march">Serpentine · March (+10)</option>
+                                        <option value="preset:aquatic:march">Aquatic · March (+10)</option>
+                                    </select>
+                                    <span class="helper" data-i18n="animationPresetHint">Optional preset motion applied after rigging (+10 credits).</span>
+                                </div>
+                                <div class="field">
+                                    <label class="toggle-option">
+                                        <input type="checkbox" id="paramAnimateInPlace">
+                                        <span>
+                                            <strong data-i18n="animateInPlace">In-place animation</strong>
+                                            <small data-i18n="animateInPlaceHint">Keep root position centered without displacement</small>
+                                        </span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                        <p class="info-note" id="rigNote" data-i18n="rigNote">FBX and GLTF support humanoid &amp; creature skeletal auto-rigging with Rig v3.0 and preset animations.</p>
                         <div class="upload-section">
                             <div class="section-heading compact"><span class="section-number">02</span><div><h2 id="uploadHeading" data-i18n="addCharacter">Add your character</h2><p id="inputDescription" data-i18n="simpleBackground">Use a clear image on a simple background.</p></div></div>
                             <div id="singleInput">
-                                <label class="upload-box" for="imageFile"><span class="upload-symbol" aria-hidden="true">↑</span><strong id="chooseImageLabel" data-i18n="chooseImage">Choose a character image</strong><span data-i18n="imageSize">JPEG or PNG · up to 20 MB</span><img id="sourcePreview" class="source-preview" alt="Selected character" data-i18n-alt="selectedCharacter" hidden></label>
-                                <input type="file" id="imageFile" accept="image/jpeg,image/png">
+                                <label class="upload-box" for="imageFile"><span class="upload-symbol" aria-hidden="true">↑</span><strong id="chooseImageLabel" data-i18n="chooseImage">Choose a character image</strong><span data-i18n="imageSize">JPEG, PNG or WebP · up to 20 MB</span><img id="sourcePreview" class="source-preview" alt="Selected character" data-i18n-alt="selectedCharacter" hidden></label>
+                                <input type="file" id="imageFile" accept="image/jpeg,image/png,image/webp">
                                 <p id="sourceFileInfo" class="helper file-info" data-i18n="noImage">No image selected</p>
                             </div>
                             <div id="viewInputs" hidden>
                                 <p class="helper" data-i18n="consistentViews">Front and at least one other view are required. Keep pose, lighting and appearance consistent.</p>
                                 <div class="grid views-grid">
-                                    <div class="view-upload"><label for="frontFile"><span data-i18n="front">Front</span> <span class="label-note" data-i18n="required">required</span></label><input type="file" id="frontFile" accept="image/jpeg,image/png"></div>
-                                    <div class="view-upload"><label for="leftFile" data-i18n="leftSide">Left / Side</label><input type="file" id="leftFile" accept="image/jpeg,image/png"></div>
-                                    <div class="view-upload"><label for="backFile" data-i18n="back">Back</label><input type="file" id="backFile" accept="image/jpeg,image/png"></div>
-                                    <div class="view-upload"><label for="rightFile" data-i18n="rightSide">Right / Side</label><input type="file" id="rightFile" accept="image/jpeg,image/png"></div>
+                                    <div class="view-upload"><label for="frontFile"><span data-i18n="front">Front</span> <span class="label-note" data-i18n="required">required</span></label><input type="file" id="frontFile" accept="image/jpeg,image/png,image/webp"></div>
+                                    <div class="view-upload"><label for="leftFile" data-i18n="leftSide">Left / Side</label><input type="file" id="leftFile" accept="image/jpeg,image/png,image/webp"></div>
+                                    <div class="view-upload"><label for="backFile" data-i18n="back">Back</label><input type="file" id="backFile" accept="image/jpeg,image/png,image/webp"></div>
+                                    <div class="view-upload"><label for="rightFile" data-i18n="rightSide">Right / Side</label><input type="file" id="rightFile" accept="image/jpeg,image/png,image/webp"></div>
                                 </div>
                             </div>
                         </div>
@@ -184,6 +257,20 @@
             <button type="button" id="closeModalBtn" class="modal-close-btn" aria-label="Close" data-i18n-aria-label="close">×</button>
         </div>
         <div class="modal-cards-grid">
+            <article class="model-card highlight">
+                <div class="model-card-header">
+                    <div>
+                        <span class="badge preview" data-i18n="previewTier">Preview</span>
+                        <h3>H3.5 (v3.5-20261108)</h3>
+                    </div>
+                    <span class="cost-tag">40 credits</span>
+                </div>
+                <p class="model-role" data-i18n="modelRoleH35">Next-gen H-series flagship preview with up to 5M triangles and optional AI input upscaling.</p>
+                <dl class="model-specs">
+                    <div><dt data-i18n="specTopology">Topology</dt><dd data-i18n="specH35Topology">Triangle (up to 2M Standard / 5M Detailed). Quad &amp; Smart Low-Poly unavailable</dd></div>
+                    <div><dt data-i18n="specTextures">Textures</dt><dd data-i18n="specTextV35Delight">Texture v3.5 PBR with AI Delighting</dd></div>
+                </dl>
+            </article>
             <article class="model-card highlight">
                 <div class="model-card-header">
                     <div>
@@ -240,20 +327,6 @@
                     <div><dt data-i18n="specTextures">Textures</dt><dd data-i18n="specTextV35">Texture v3.5 PBR</dd></div>
                 </dl>
             </article>
-            <article class="model-card">
-                <div class="model-card-header">
-                    <div>
-                        <span class="badge standard" data-i18n="standard">Standard</span>
-                        <h3>H2.5 (v2.5-20250123)</h3>
-                    </div>
-                    <span class="cost-tag">30 credits</span>
-                </div>
-                <p class="model-role" data-i18n="modelRoleH25">Earlier standard model for lightweight backward-compatible generations.</p>
-                <dl class="model-specs">
-                    <div><dt data-i18n="specTopology">Topology</dt><dd data-i18n="specH25Topology">Legacy Triangle (1–500,000)</dd></div>
-                    <div><dt data-i18n="specTextures">Textures</dt><dd data-i18n="specTextLegacy">Standard legacy textures</dd></div>
-                </dl>
-            </article>
         </div>
         <div class="modal-footer">
             <button type="button" id="closeModalFooterBtn" class="button-primary" data-i18n="close">Close</button>
@@ -269,14 +342,33 @@
             </div>
             <button type="button" id="closeJsonModalBtn" class="modal-close-btn" aria-label="Close" data-i18n-aria-label="close">×</button>
         </div>
-        <div style="padding: 16px 0;">
-            <textarea id="jsonConfigText" style="width: 100%; min-height: 220px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--ink); resize: vertical;" spellcheck="false" placeholder="{\n  &quot;model&quot;: &quot;v3.1-20260211&quot;,\n  &quot;geometry_quality&quot;: &quot;detailed&quot;,\n  &quot;texture_quality&quot;: &quot;detailed&quot;\n}" data-i18n-placeholder="jsonPlaceholder"></textarea>
+        <div class="modal-body">
+            <textarea id="jsonConfigText" class="json-textarea" spellcheck="false" placeholder="{\n  &quot;model&quot;: &quot;v3.1-20260211&quot;,\n  &quot;geometry_quality&quot;: &quot;detailed&quot;,\n  &quot;texture_quality&quot;: &quot;detailed&quot;\n}" data-i18n-placeholder="jsonPlaceholder"></textarea>
             <p id="jsonError" class="form-error" role="alert" hidden></p>
-            <p id="jsonSuccess" class="helper" style="color: #257849; margin-top: 8px;" hidden></p>
+            <p id="jsonSuccess" class="helper json-feedback-success" hidden></p>
         </div>
-        <div class="modal-footer" style="display: flex; gap: 10px; justify-content: flex-end;">
+        <div class="modal-footer modal-footer-actions">
             <button type="button" id="copyJsonBtn" class="button-quiet" data-i18n="copyJson">Copy current JSON</button>
             <button type="button" id="applyJsonBtn" class="button-primary" data-i18n="applyJson">Apply JSON</button>
+        </div>
+    </div>
+</dialog>
+<dialog id="historyModal" class="modal-dialog" aria-labelledby="historyModalTitle">
+    <div class="modal-content">
+        <div class="modal-header">
+            <div>
+                <h2 id="historyModalTitle" data-i18n="usageHistoryTitle">API key usage history (30 days)</h2>
+                <p class="helper" data-i18n="usageHistoryDesc">Recent successful tasks billed to the active Tripo API key.</p>
+            </div>
+            <button type="button" id="closeHistoryModalBtn" class="modal-close-btn" aria-label="Close" data-i18n-aria-label="close">×</button>
+        </div>
+        <div class="modal-body history-body">
+            <p id="historyStatus" class="helper"></p>
+            <div id="historyList" class="history-list"></div>
+        </div>
+        <div class="modal-footer modal-footer-actions">
+            <button type="button" id="refreshHistoryBtn" class="button-quiet" data-i18n="refresh">Refresh</button>
+            <button type="button" id="closeHistoryFooterBtn" class="button-primary" data-i18n="close">Close</button>
         </div>
     </div>
 </dialog>

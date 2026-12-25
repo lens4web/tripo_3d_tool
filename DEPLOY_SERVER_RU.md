@@ -177,7 +177,7 @@ sudo ss -ltnp 'sport = :3010'
 free -h
 ```
 
-Должен слушаться только `127.0.0.1:3010`. Порт 3010 не требуется открывать в firewall. Ключи хранятся только в памяти процесса: час бездействия, максимум четыре часа; браузер получает случайный идентификатор сессии в защищённой cookie.
+Должен слушаться только `127.0.0.1:3010`. Порт 3010 не требуется открывать в firewall. Ключи хранятся только в памяти процесса и удаляются при нажатии «Отключить ключ», замене ключа или перезапуске службы (таймера автоудаления нет); браузер получает случайный идентификатор сессии в защищённой cookie.
 
 ## 7. Диагностика и отключение
 
@@ -211,7 +211,125 @@ sudo systemctl disable --now tripo3d.service tripo3d-cert-renew.timer
 SH
 ```
 
-Для обновления сначала сохраните `/opt/tripo3d` в закрытом каталоге резервных копий. Остановите `tripo3d.service`, установите новую версию в staging-каталог, выполните `npm ci --omit=dev --ignore-scripts`, восстановите права root:tripo3d и замените каталог. Конфигурации в `/etc` автоматически не перезаписываются. Под конкретную версию подготовьте отдельный план обновления.
+## 8. Надёжное обновление работающего сервера (Staging + Atomic Swap + Откат)
+
+> **Примечание о путях и конфигурации:** в `deploy/ubuntu24/tripo3d.service` указан `WorkingDirectory=/var/www/tripo3d` (порт `3010`), тогда как в ранних шаблонах использовался `/opt/tripo3d`. Команды ниже **автоматически определяют** фактический `WorkingDirectory` и `PORT` из работающих системных конфигов, не перезаписывают `/etc/tripo3d.env` и `/etc/nginx/sites-enabled/*` и проверяют код до остановки боевого сервиса.
+
+### Шаг 1. Сборка и загрузка архива с Mac
+
+На локальной машине выполните тесты, проверку зависимостей, соберите чистый архив `dist/tripo3d-deploy.zip` и отправьте на сервер. Используется прямая передача через `ssh` (без SFTP/SCP, если на сервере ограничена подсистема `sftp-server`):
+
+```sh
+npm test && npm audit --omit=dev && npm run package
+ssh YOUR_SSH_USER@YOUR_SERVER_IP 'cat > "$HOME/tripo3d-deploy.zip"' < dist/tripo3d-deploy.zip
+```
+
+### Шаг 2. Резервная копия, staging и предполётная проверка (без остановки сайта)
+
+На сервере по SSH сначала обновите `sudo`-сессию, затем запустите блок подготовки. Работающий сервис продолжает отвечать, пока идёт распаковка, установка зависимостей и прогон тестов в staging-каталоге (весь вывод и записи журнала только на английском языке):
+
+```bash
+sudo -v
+bash <<'SH'
+set -euo pipefail
+export LC_ALL=C LANG=C
+
+test -f "$HOME/tripo3d-deploy.zip"
+APP_DIR="$(systemctl show -p WorkingDirectory --value tripo3d.service)"
+test -n "$APP_DIR" && test -d "$APP_DIR"
+echo "[tripo3d-update] Detected service directory: $APP_DIR"
+
+# 1. Create backup of the current application directory
+sudo install -d -m 0700 /root/tripo3d-backups
+BACKUP_FILE="/root/tripo3d-backups/app-$(date +%Y%m%d-%H%M%S).tar.gz"
+sudo tar -czf "$BACKUP_FILE" --exclude='node_modules' -C "$(dirname "$APP_DIR")" "$(basename "$APP_DIR")"
+echo "[tripo3d-update] Backup saved: $BACKUP_FILE"
+
+# 2. Extract new archive into a clean staging directory
+STAGING_DIR="${APP_DIR}.staging"
+sudo rm -rf "$STAGING_DIR"
+sudo install -d -o "$(id -un)" -g "$(id -gn)" -m 0750 "$STAGING_DIR"
+python3 -m zipfile -e "$HOME/tripo3d-deploy.zip" "$STAGING_DIR"
+
+# 3. Install production dependencies and run test suite before touching live service
+cd "$STAGING_DIR"
+npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+/usr/bin/node --test
+
+# 4. Apply strict ownership and permissions
+sudo chown -R root:tripo3d "$STAGING_DIR"
+sudo find "$STAGING_DIR" -type d -exec chmod 0750 {} +
+sudo find "$STAGING_DIR" -type f -exec chmod 0640 {} +
+echo "[tripo3d-update] Staging verified and ready: $STAGING_DIR"
+SH
+```
+
+### Шаг 3. Атомарное переключение и проверка после запуска
+
+Перезапуск службы займёт менее секунды (активные ключи пользователей в памяти очистятся — это штатное поведение):
+
+```bash
+sudo -v
+bash <<'SH'
+set -euo pipefail
+export LC_ALL=C LANG=C
+
+APP_DIR="$(systemctl show -p WorkingDirectory --value tripo3d.service)"
+STAGING_DIR="${APP_DIR}.staging"
+PREV_DIR="${APP_DIR}.prev"
+PORT_NUM="$(sudo awk -F= '/^PORT=/{print $2}' /etc/tripo3d.env)"
+PORT_NUM="${PORT_NUM:-3010}"
+
+test -d "$STAGING_DIR"
+
+sudo systemctl stop tripo3d.service
+sudo rm -rf "$PREV_DIR"
+sudo mv "$APP_DIR" "$PREV_DIR"
+sudo mv "$STAGING_DIR" "$APP_DIR"
+sudo systemctl start tripo3d.service
+sleep 2
+
+sudo systemctl is-active tripo3d.service
+curl --fail --silent --show-error "http://127.0.0.1:${PORT_NUM}/healthz"
+echo ""
+curl --fail --silent --show-error https://tripo3d.lens4web.com/healthz
+echo ""
+curl --fail --silent --show-error https://tripo3d.lens4web.com/api/session
+echo ""
+curl --fail --silent --show-error https://tripo3d.lens4web.com/ | grep -q 'v3.5-20261108' && echo "[tripo3d-update] Live HTML verified (H3.5 present)"
+sudo ss -ltnp "sport = :${PORT_NUM}"
+sudo systemctl show tripo3d.service -p MemoryCurrent -p MemoryPeak -p NRestarts
+sudo journalctl -u tripo3d.service -n 15 --no-pager
+SH
+```
+
+Если на сайте открыта старая вкладка браузера, обновите страницу (`Cmd+Shift+R` / `Ctrl+F5`) и повторно примените API-ключ. После успешной проверки удалите временный архив:
+
+```sh
+rm -f "$HOME/tripo3d-deploy.zip"
+```
+
+### Шаг 4. Мгновенный откат (если обнаружена проблема)
+
+Если новая версия не запустилась или работает некорректно, верните предыдущий каталог `${APP_DIR}.prev`:
+
+```bash
+sudo -v
+bash <<'SH'
+set -euo pipefail
+export LC_ALL=C LANG=C
+
+APP_DIR="$(systemctl show -p WorkingDirectory --value tripo3d.service)"
+PREV_DIR="${APP_DIR}.prev"
+test -d "$PREV_DIR"
+sudo systemctl stop tripo3d.service
+sudo mv "$APP_DIR" "${APP_DIR}.failed"
+sudo mv "$PREV_DIR" "$APP_DIR"
+sudo systemctl start tripo3d.service
+sudo systemctl is-active tripo3d.service
+echo "[tripo3d-update] Rollback completed to $APP_DIR"
+SH
+```
 
 ## Источники и пределы проверки
 

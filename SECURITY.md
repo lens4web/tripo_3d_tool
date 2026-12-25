@@ -1,6 +1,6 @@
 # Security review
 
-Updated 2026-10-17 for the public repository `lens4web/tripo_3d_tool` and public deployment https://tripo3d.lens4web.com. This documents source architecture, dependency audit, infrastructure defense-in-depth, and local security verification.
+Updated 2026-12-07 for the public repository `lens4web/tripo_3d_tool` and public deployment https://tripo3d.lens4web.com. This documents source architecture, dependency audit, infrastructure defense-in-depth, and local security verification.
 
 ## Public repository safety audit
 
@@ -22,7 +22,7 @@ Updated 2026-10-17 for the public repository `lens4web/tripo_3d_tool` and public
 - nginx is deliberately public, as requested, with no site-password gate. Keys provide per-session Tripo access, not a login system. Public pages, crawlers and social previews do not need a key. Robots excludes /api/; robots.txt is not access control.
 - The Node process binds only to loopback. Production requires an HTTPS PUBLIC_ORIGIN and ignores the test-only API base override. Only loopback nginx is trusted for forwarded client IP/protocol. nginx replaces forwarding headers and preserves the opaque session cookie.
 - Mutating API requests require an exact same-origin Origin header. Cross-site Fetch Metadata and unrecognized hostnames are rejected. No cross-origin access is enabled. API bodies require appropriate content types.
-- Helmet applies a restrictive CSP: local scripts/styles plus the Umami script at https://pulse.lens4web.com/app-script and analytics connections to https://pulse.lens4web.com, no unsafe-inline, no objects or frames. Server-rendered inert JSON-LD receives its exact SHA-256 CSP hash. Locale input is selected from a fixed allowlist and translated values are escaped on the server or written using textContent in the browser.
+- Helmet applies a restrictive CSP: local scripts/styles plus the Umami script at https://pulse.lens4web.com/app-script and analytics connections to https://pulse.lens4web.com, no unsafe-inline (and zero inline `style` attributes in `index.html`, verified by automated test), no objects or frames. Server-rendered inert JSON-LD receives its exact SHA-256 CSP hash. Locale input is selected from a fixed allowlist and translated values are escaped on the server or written using textContent in the browser.
 - Public assets are explicitly allowlisted. Keys, environment files, application source, data.json and Git metadata are not served. API/private responses use no-store. The UI reads no session token and only language/theme preferences are stored in localStorage.
 - Upload bodies are capped at 21 MB including multipart framing; JSON at 1 MB and session requests at 1 KB. API responses are capped at 2 MB and requests time out after 120 seconds. Tripo validates image contents; browser image checks are convenience checks.
 - API calls are limited to 180 requests/minute/IP, plus 25 task-creation/upload requests per five minutes/IP. nginx adds request limiting. Limits are in memory and reset on restart; use one Node process.
@@ -33,7 +33,7 @@ Updated 2026-10-17 for the public repository `lens4web/tripo_3d_tool` and public
 
 ## Review results and deployment limits
 
-- The vulnerable http-proxy-middleware dependency chain was replaced with a fixed-host Node fetch proxy. The current npm production audit reports zero known vulnerabilities; this reflects the advisory database at review time.
+- The vulnerable http-proxy-middleware dependency chain was replaced with a fixed-host Node fetch proxy, and transitive advisories in `body-parser`, `ip-address`, and `qs` were patched via `npm audit fix`. The current `npm audit --omit=dev` reports zero known vulnerabilities; this reflects the advisory database at review time.
 - Local tests cover all generation modes, session submission without browser storage, key isolation/revocation, origin/host checks, request limits, multipart forwarding, download redirects/MIME handling, six-language completeness, system theme preferences and server-rendered SEO content.
 - Browser checks cover desktop/mobile layout, Russian/English controls, light/dark mode, API indicators, feedback/attribution and manual language switching. No paid generation requests were sent.
 - Real TLS/cookie delivery, nginx -t and systemd startup must be checked on the target Linux server. They are not available on this Mac; the public domain has not been deployed by this change.

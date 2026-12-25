@@ -1,12 +1,13 @@
 {
   "name": "tripo-3d-tool",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Tripo 3D character generation workspace by Lens4web",
   "engines": { "node": ">=22" },
   "main": "server.js",
   "scripts": {
     "test": "node --test",
-    "start": "node server.js"
+    "start": "node server.js",
+    "package": "python3 scripts/build-deploy-zip.py"
   },
   "keywords": [],
   "author": "Lens4web (https://lens4web.com/)",

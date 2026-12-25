@@ -15,6 +15,7 @@ test('all six languages contain every message and preserve interpolation fields'
         }
     }
     const html = fs.readFileSync('index.html', 'utf8');
+    assert.equal(/\sstyle="/i.test(html), false, 'index.html must not contain inline style attributes under strict style-src CSP');
     for (const match of html.matchAll(/data-i18n(?:-(?:aria-label|alt|placeholder|content))?="([^"]+)"/g)) {
         assert.ok(I.rows[match[1]], match[1]);
     }
@@ -24,6 +25,13 @@ test('all six languages contain every message and preserve interpolation fields'
     assert.equal(requestLanguage(undefined, 'en;q=0.2,ru-RU;q=0.9'), 'ru');
     assert.equal(requestLanguage('fr', 'ru'), 'fr');
     assert.match(I.localizeError('ru', 'Source image is required'), /Нужно изображение/);
+    assert.match(I.localizeError('ru', 'Insufficient balance'), /Недостаточно средств/);
+    assert.match(I.localizeError('ru', 'The version has been deprecated, please try higher version'), /устарела/);
+    assert.match(I.localizeError('ru', 'Task output files have expired'), /Срок хранения файлов/);
+    assert.match(I.localizeError('ru', 'H2.5 (v2.5-20250123) has been retired by Tripo; choose H3.1 or H3.5'), /отключена/);
+    assert.match(I.localizeError('ru', 'H3.5 Preview does not support quad topology'), /H3\.5 Preview/);
+    assert.match(I.localizeError('ru', 'Input upscaling is only supported on H3.5'), /Апскейл/);
+    assert.match(I.localizeError('ru', 'Source must be a JPEG, PNG, or WebP image'), /WebP/);
 });
 
 test('language pages are rendered for crawlers with metadata and real site URLs', () => {
