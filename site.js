@@ -20,7 +20,8 @@ function renderPage(language) {
     html = html.replace(/<([a-z][a-z0-9]*)\b([^>]*\bdata-i18n="([^"]+)"[^>]*)>([^<]*)<\/\1>/gi,
         (whole, tag, attrs, key) => {
             const prefix = attrs.match(/data-i18n-prefix="([^"]*)"/)?.[1] || '';
-            return `<${tag}${attrs}>${escapeHtml(prefix + t(key))}</${tag}>`;
+            const values = JSON.parse(attrs.match(/data-i18n-values='([^']*)'/)?.[1] || '{}');
+            return `<${tag}${attrs}>${escapeHtml(prefix + t(key, values))}</${tag}>`;
         });
     for (const attribute of ['aria-label', 'alt', 'placeholder', 'content']) {
         const regex = new RegExp(`<[^>]+data-i18n-${attribute}="([^"]+)"[^>]*>`, 'g');

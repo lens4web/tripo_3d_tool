@@ -1,7 +1,7 @@
 {
   "name": "Tripo 3D Tool by Lens4web",
   "short_name": "Tripo 3D",
-  "description": "Image to 3D character workspace with your own Tripo API key.",
+  "description": "Image to 3D model with your own Tripo API key.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

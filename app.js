@@ -2,12 +2,14 @@
 
 const P = TripoPipeline;
 const I = TripoI18n;
-const t = (key, values) => I.translate(document.documentElement.lang, key, values);
-const errorText = error => I.localizeError(document.documentElement.lang, error.message);
+const lang = () => document.documentElement.lang;
+const t = (key, values) => I.translate(lang(), key, values);
+const errorText = error => I.localizeError(lang(), error.message);
+const number = value => value.toLocaleString(lang());
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const el = id => document.getElementById(id);
 const apiKeyInput = el('apiKey');
 const pipelineCard = el('pipelineCard');
-const apiKeyCard = el('apiKeyCard');
 const runBtn = el('runBtn');
 const logBox = el('logs');
 // Remove legacy keys once. New keys never go into browser storage.
@@ -15,6 +17,7 @@ try { localStorage.removeItem('tripo_api_key'); } catch {}
 try { sessionStorage.removeItem('tripo_api_key'); } catch {}
 let sessionApplied = false;
 let running = false;
+let hasActivity = false;
 apiKeyInput.value = '';
 
 function translatedNode(node, key, values = {}) {
@@ -23,21 +26,23 @@ function translatedNode(node, key, values = {}) {
     const resolved = Object.fromEntries(Object.entries(values).map(([name, value]) => [name, value && typeof value === 'object' && value.key ? t(value.key) : value]));
     node.textContent = t(key, resolved);
 }
-function setStatus(key, kind = '') {
-    translatedNode(el('pipelineStatus'), key);
+function setStatus(key, kind = '', values = {}) {
+    translatedNode(el('pipelineStatus'), key, values);
     el('pipelineStatus').className = `status-pill ${kind}`;
 }
 function showKeyState() {
-    apiKeyCard.hidden = sessionApplied;
+    el('apiKeyCard').hidden = sessionApplied;
     pipelineCard.hidden = !sessionApplied;
+    el('accountControls').hidden = !sessionApplied;
+    el('runControls').hidden = !sessionApplied;
+    // Keep the log readable if the session ends during a generation.
+    el('runPanel').hidden = !sessionApplied && !hasActivity;
     translatedNode(el('connectionStatus'), sessionApplied ? 'keyApplied' : 'keyNotApplied');
     el('connectionStatus').className = `connection-pill ${sessionApplied ? 'connected' : 'disconnected'}`;
-    el('keyStateDot').className = `api-state-dot${sessionApplied ? ' connected' : ''}`;
     return fetchBalance();
 }
 async function fetchBalance() {
     const badge = el('accountBalanceBadge');
-    if (!badge) return;
     if (!sessionApplied) {
         badge.hidden = true;
         badge.textContent = '';
@@ -45,15 +50,17 @@ async function fetchBalance() {
     }
     try {
         const response = await fetch('/api/v3/account/balance', { signal: AbortSignal.timeout(8000) });
-        if (response.ok) {
-            const json = await response.json();
-            const balance = json.data?.balance;
-            if (typeof balance === 'number') {
-                const usd = (balance * 0.01).toFixed(2);
-                badge.textContent = t('accountBalance', { credits: balance.toLocaleString(document.documentElement.lang), usd });
-                badge.hidden = false;
-            }
+        if (!response.ok) return;
+        const data = (await response.json()).data || {};
+        if (typeof data.balance !== 'number') return;
+        const usd = (amount, credits) => typeof amount === 'string' ? amount : (credits * 0.01).toFixed(2);
+        const values = { credits: number(data.balance), usd: usd(data.balance_amount, data.balance) };
+        if (typeof data.frozen === 'number' && data.frozen > 0) {
+            badge.textContent = t('accountBalanceFrozen', { ...values, frozen: number(data.frozen), frozenUsd: usd(data.frozen_amount, data.frozen) });
+        } else {
+            badge.textContent = t('accountBalance', values);
         }
+        badge.hidden = false;
     } catch {}
 }
 showKeyState();
@@ -101,320 +108,313 @@ apiKeyInput.addEventListener('keydown', event => {
     if (event.key === 'Enter') el('applyKeyBtn').click();
 });
 
-const modelModal = el('modelModal');
-const modelInfoBtn = el('modelInfoBtn');
-const closeModalBtn = el('closeModalBtn');
-const closeModalFooterBtn = el('closeModalFooterBtn');
-if (modelInfoBtn && modelModal) {
-    modelInfoBtn.addEventListener('click', () => {
-        if (typeof modelModal.showModal === 'function') modelModal.showModal();
-        else modelModal.hidden = false;
-    });
+function wireDialog(dialog, closeButton) {
+    closeButton.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
 }
-const closeModal = () => {
-    if (modelModal) {
-        if (typeof modelModal.close === 'function') modelModal.close();
-        else modelModal.hidden = true;
-    }
+
+// The comparison table is built from MODEL_INFO, so it cannot drift from the limits the app enforces.
+const MODEL_ROLES = {
+    'v3.5-20261108': 'roleH35', 'v3.1-20260211': 'roleH31', 'v3.0-20250812': 'roleH30',
+    'P2-20260801': 'roleP2', 'P1-20260311': 'roleP1'
 };
-if (closeModalBtn) closeModalBtn.addEventListener('click', closeModal);
-if (closeModalFooterBtn) closeModalFooterBtn.addEventListener('click', closeModal);
-if (modelModal) {
-    modelModal.addEventListener('click', event => {
-        if (event.target === modelModal) closeModal();
+function renderModelTable() {
+    const mark = value => value ? '✓' : '—';
+    el('modelTableBody').replaceChildren(...Object.entries(P.MODEL_INFO).map(([id, info]) => {
+        const row = document.createElement('tr');
+        const faces = info.detailedFaceMax ? `${number(info.faceMax)} · Ultra ${number(info.detailedFaceMax)}` : number(info.faceMax);
+        const cells = [
+            info.name, t(MODEL_ROLES[id]), `${info.credits} / ${info.credits - 10}`, faces,
+            info.quadFaceMax ? number(info.quadFaceMax) : '—',
+            mark(info.smartLowPoly), mark(info.generateParts), mark(info.upscale)
+        ];
+        row.append(...cells.map((text, index) => {
+            const cell = document.createElement(index ? 'td' : 'th');
+            cell.textContent = text;
+            if (!index) { cell.scope = 'row'; cell.title = id; }
+            return cell;
+        }));
+        return row;
+    }));
+}
+wireDialog(el('modelModal'), el('closeModalBtn'));
+el('modelInfoBtn').addEventListener('click', () => {
+    renderModelTable();
+    el('modelModal').showModal();
+});
+
+for (const [input, preview, info, emptyKey] of [
+    ['imageFile', 'sourcePreview', 'sourceFileInfo', 'imageSize'], ['frontFile', 'frontPreview', 'frontInfo', 'required'],
+    ['leftFile', 'leftPreview', 'leftInfo', 'optional'], ['backFile', 'backPreview', 'backInfo', 'optional'],
+    ['rightFile', 'rightPreview', 'rightInfo', 'optional']
+]) {
+    let previewUrl;
+    el(input).addEventListener('change', () => {
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        previewUrl = undefined;
+        const file = el(input).files[0];
+        el(preview).hidden = true;
+        if (file) translatedNode(el(info), 'fileInfo', { name: file.name, size: (file.size / 1024 / 1024).toFixed(2) });
+        else translatedNode(el(info), emptyKey);
+        if (file && P.IMAGE_MIME_TYPES.includes(file.type) && file.size <= P.MAX_IMAGE_BYTES) {
+            previewUrl = URL.createObjectURL(file);
+            el(preview).src = previewUrl;
+            el(preview).hidden = false;
+        }
+        el('validationError').hidden = true;
     });
 }
 
-let previewUrl;
-let customTripoParams = {};
-el('imageFile').addEventListener('change', () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    const file = el('imageFile').files[0];
-    el('sourcePreview').hidden = true;
-    el('sourceFileInfo').textContent = file ? `${file.name} · ${(file.size / 1024 / 1024).toFixed(2)} MB` : t('noImage');
-    if (file && ['image/png', 'image/jpeg'].includes(file.type) && file.size <= P.MAX_IMAGE_BYTES) {
-        previewUrl = URL.createObjectURL(file);
-        el('sourcePreview').src = previewUrl;
-        el('sourcePreview').hidden = false;
-    }
-});
+// Documented API settings that have no control in the form and arrive only through JSON.
+const JSON_ONLY_FIELDS = ['textureAlignment', 'orientation', 'flattenBottom', 'textureFormat', 'metadata', 'externalTaskId', 'customParams'];
+let jsonOnlySettings = {};
+const FLAG_CONTROLS = {
+    texture: 'paramTexture', bake: 'paramBake', pivotToCenterBottom: 'paramPivot', quad: 'paramQuad',
+    forceSymmetry: 'paramForceSymmetry', delight: 'paramDelight', upscale: 'paramUpscale',
+    enableImageAutofix: 'paramAutofix', smartLowPoly: 'paramSmartLowPoly', generateParts: 'paramGenerateParts',
+    segment: 'paramSegment', retopology: 'paramRetopology', printCheck: 'paramPrintCheck',
+    printRepair: 'paramPrintRepair', autoRig: 'paramRig', animateInPlace: 'paramAnimateInPlace'
+};
+const SELECT_CONTROLS = {
+    inputType: ['inputType', P.INPUT_TYPES], model: ['paramModelVersion', Object.keys(P.MODEL_INFO)],
+    imageModel: ['paramImageModel', Object.keys(P.IMAGE_MODELS)], format: ['paramFormat', P.FORMATS],
+    textureModel: ['paramTextureModel', Object.keys(P.TEXTURE_MODELS)], textureQuality: ['paramTextureQuality', P.TEXTURE_QUALITIES],
+    textureSize: ['paramTextureSize', ['4096', '2048', '1024']], geometryQuality: ['paramGeometryQuality', P.GEOMETRY_QUALITIES],
+    rigType: ['paramRigType', P.RIG_TYPES], rigSpec: ['paramRigSpec', P.RIG_SPECS], animation: ['paramAnimation', ['', ...P.ANIMATION_PRESETS]]
+};
+// A checkbox keeps the user's choice while it is unavailable; only available ones count.
+const isOn = id => el(id).checked && !el(id).disabled;
 
 function settings() {
     return {
-        inputType: el('inputType').value,
-        model: el('paramModelVersion').value,
+        ...jsonOnlySettings,
+        ...Object.fromEntries(Object.entries(FLAG_CONTROLS).map(([field, id]) => [field, isOn(id)])),
+        ...Object.fromEntries(Object.entries(SELECT_CONTROLS).map(([field, [id]]) => [field, el(id).value])),
         faceLimit: el('paramFaceLimit').value.trim(),
-        format: el('paramFormat').value,
-        texture: el('paramTexture') ? el('paramTexture').checked : true,
-        bake: el('paramBake').checked,
-        texturePackaging: el('paramTexturePackaging')?.checked ? 'zip' : 'embedded',
-        pivotToCenterBottom: el('paramPivot') ? el('paramPivot').checked : false,
-        textureSize: el('paramTextureSize') ? Number(el('paramTextureSize').value) : 2048,
-        textureQuality: el('paramTextureQuality') ? el('paramTextureQuality').value : 'standard',
-        geometryQuality: el('paramGeometryQuality') ? el('paramGeometryQuality').value : 'standard',
-        quad: el('paramQuad').checked,
-        forceSymmetry: el('paramForceSymmetry') ? el('paramForceSymmetry').checked : false,
-        delight: el('paramDelight') ? el('paramDelight').checked : true,
-        enableImageAutofix: el('paramAutofix') ? el('paramAutofix').checked : false,
-        smartLowPoly: el('paramSmartLowPoly') ? el('paramSmartLowPoly').checked : false,
-        generateParts: el('paramGenerateParts') ? el('paramGenerateParts').checked : false,
-        segment: el('paramSegment') ? el('paramSegment').checked : false,
-        autoRig: el('paramRig') ? el('paramRig').checked : false,
-        rigSpec: el('paramRigSpec') ? el('paramRigSpec').value : 'mixamo',
-        customParams: customTripoParams
+        geometryQuality: el('geometryQualityField').hidden ? 'standard' : el('paramGeometryQuality').value,
+        texturePackaging: isOn('paramTexturePackaging') ? 'zip' : 'embedded',
+        textureSize: Number(el('paramTextureSize').value),
+        printSize: Number(el('paramPrintSize').value || 100)
     };
 }
+
+const OPTION_GROUPS = {
+    mesh: ['paramQuad', 'paramForceSymmetry', 'paramSmartLowPoly', 'paramRetopology', 'paramGenerateParts', 'paramSegment', 'paramPivot'],
+    texture: ['paramDelight', 'paramBake', 'paramTexturePackaging', 'paramUpscale', 'paramAutofix'],
+    rig: ['paramRig'],
+    print: ['paramPrintCheck', 'paramPrintRepair']
+};
+const INPUT_HINTS = {
+    object: 'singleObjectHint', splat: 'splatHint', multiview: 'consistentViews', side: 'characterHint', tpose: 'characterHint'
+};
+// supported: the model, format and mode have this option. enabled: no other chosen option conflicts with it.
+function setOption(id, supported, enabled = true) {
+    el(id).disabled = !supported || !enabled;
+    el(id).closest('.option').hidden = !supported;
+}
+
 function syncOptions() {
     el('validationError').hidden = true;
-    const inputMode = el('inputType').value;
-    const isMultiview = inputMode === 'multiview';
-    const isObject = inputMode === 'object';
-    const descKey = isObject ? 'singleObjectHint' : (isMultiview ? 'separateImages' : 'simpleBackground');
-    el('inputDescription').textContent = t(descKey);
-    el('singleInput').hidden = isMultiview;
-    el('viewInputs').hidden = !isMultiview;
-
-    const uploadHeading = el('uploadHeading');
-    if (uploadHeading) translatedNode(uploadHeading, isObject ? 'addObject' : 'addCharacter');
-    const chooseImageLabel = el('chooseImageLabel');
-    if (chooseImageLabel) translatedNode(chooseImageLabel, isObject ? 'chooseObjectImage' : 'chooseImage');
-    const runBtn = el('runBtn');
-    if (runBtn && !running) translatedNode(runBtn, isObject ? 'generateModel' : 'generate');
-
-    const modelHints = {
-        'v3.1-20260211': 'modelHintH31',
-        'P2-20260801': 'modelHintP2',
-        'P1-20260311': 'modelHintP1',
-        'v3.0-20250812': 'modelHintH30',
-        'v2.5-20250123': 'modelHintH25'
-    };
-    const model = el('paramModelVersion').value;
-    const hintKey = modelHints[model];
-    const modelHintNode = el('modelSummaryHint');
-    if (modelHintNode && hintKey) {
-        translatedNode(modelHintNode, hintKey);
-    }
-
+    const mode = el('inputType').value;
+    const isSplat = mode === 'splat';
+    const canRigMode = !isSplat && mode !== 'object';
+    const info = P.MODEL_INFO[el('paramModelVersion').value];
     const format = el('paramFormat').value;
-    const isP1 = model === 'P1-20260311';
-    const isH25 = model === 'v2.5-20250123';
-    const isUntexturedFormat = ['stl', '3mf'].includes(format);
 
-    const generateParts = el('paramGenerateParts');
-    const supportsSmartLowPoly = ['v3.1-20260211', 'v3.0-20250812'].includes(model);
-    const smartLowPolyNode = el('paramSmartLowPoly');
-    if (smartLowPolyNode) {
-        if (!supportsSmartLowPoly) smartLowPolyNode.checked = false;
-        smartLowPolyNode.disabled = !supportsSmartLowPoly;
+    translatedNode(el('inputDescription'), INPUT_HINTS[mode]);
+    el('singleInput').hidden = mode === 'multiview';
+    el('viewInputs').hidden = mode !== 'multiview';
+    el('imageModelField').hidden = mode !== 'side';
+    for (const id of ['modelSection', 'exportSection', 'optionGroups']) el(id).hidden = isSplat;
+
+    // Editable parts win over quads and low-poly if both were chosen on different models.
+    const hasParts = info.generateParts && el('paramGenerateParts').checked;
+    setOption('paramSmartLowPoly', info.smartLowPoly, !hasParts);
+    setOption('paramQuad', info.quad, (info.nativeQuad || format === 'fbx') && !hasParts);
+    setOption('paramGenerateParts', info.generateParts, !isOn('paramQuad') && !isOn('paramSmartLowPoly'));
+    translatedNode(el('partsHint'), 'generatePartsHint', { credits: info.partsCredits });
+
+    setOption('paramTexture', true, !hasParts);
+    const hasTexture = isOn('paramTexture');
+    const canBake = hasTexture && !['stl', '3mf'].includes(format);
+    setOption('paramDelight', hasTexture);
+    setOption('paramBake', canBake);
+    setOption('paramTexturePackaging', hasTexture && format === 'fbx');
+    setOption('paramUpscale', info.upscale);
+    setOption('paramAutofix', mode === 'object');
+    el('textureModelField').hidden = el('textureQualityField').hidden = !hasTexture;
+    el('textureSizeField').hidden = !isOn('paramBake');
+    const onlyStandard = P.TEXTURE_MODELS[el('paramTextureModel').value].qualities.length === 1;
+    if (onlyStandard) el('paramTextureQuality').value = 'standard';
+    el('paramTextureQuality').disabled = onlyStandard;
+
+    el('geometryQualityField').hidden = !info.detailedGeometryCredits;
+    translatedNode(el('geometryDetailedOption'), 'geometryQualityDetailed', { count: info.detailedGeometryCredits });
+
+    el('rigGroup').hidden = !canRigMode;
+    setOption('paramRig', canRigMode, ['fbx', 'gltf'].includes(format));
+    const hasRig = isOn('paramRig');
+    const rigType = el('paramRigType').value;
+    const animation = el('paramAnimation');
+    const animations = P.animationsFor(rigType);
+    for (const option of animation.options) option.hidden = option.disabled = option.value !== '' && !animations.includes(option.value);
+    if (!animations.includes(animation.value)) animation.value = '';
+    el('rigControlsGroup').hidden = !hasRig;
+    el('rigSpecField').hidden = !['biped', 'auto'].includes(rigType);
+    el('animationField').hidden = !animations.length;
+    setOption('paramAnimateInPlace', hasRig && Boolean(animation.value));
+    setOption('paramForceSymmetry', info.quad && format === 'fbx', isOn('paramQuad') && !hasRig);
+
+    setOption('paramPrintRepair', isOn('paramPrintCheck'));
+    el('printOptionsGroup').hidden = !isOn('paramPrintCheck');
+
+    for (const [group, ids] of Object.entries(OPTION_GROUPS)) {
+        const count = ids.filter(isOn).length;
+        el(`${group}Count`).hidden = !count;
+        translatedNode(el(`${group}Count`), 'optionsOn', { count });
     }
-    const smartLowPoly = smartLowPolyNode?.checked;
-    const quad = el('paramQuad');
+    el('textureGroup').hidden = OPTION_GROUPS.texture.every(id => el(id).closest('.option').hidden);
 
-    if (generateParts) {
-        if (generateParts.checked && (quad.checked || smartLowPoly)) {
-            generateParts.checked = false;
-        }
-        generateParts.disabled = quad.checked || smartLowPoly;
-    }
-
-    const hasParts = !!generateParts?.checked;
-    const textureToggle = el('paramTexture');
-    if (textureToggle) {
-        if (hasParts) {
-            textureToggle.checked = false;
-            textureToggle.disabled = true;
-        } else {
-            textureToggle.disabled = false;
-        }
-    }
-    const hasTexture = textureToggle ? (textureToggle.checked && !hasParts) : !hasParts;
-
-    const canQuad = format === 'fbx' && !isP1 && !isH25 && !hasParts;
-    if (!canQuad) quad.checked = false;
-    quad.disabled = !canQuad;
-    const forceSymmetry = el('paramForceSymmetry');
-    if (forceSymmetry) {
-        if (!quad.checked) forceSymmetry.checked = false;
-        forceSymmetry.disabled = !quad.checked;
-    }
-
-    const packagingOption = el('packagingOption');
-    const texturePackaging = el('paramTexturePackaging');
-    const canPackage = format === 'fbx' && hasTexture;
-    if (packagingOption) packagingOption.hidden = format !== 'fbx';
-    if (texturePackaging) {
-        if (!canPackage) texturePackaging.checked = false;
-        texturePackaging.disabled = !canPackage;
-    }
-
-    const geomQuality = el('paramGeometryQuality');
-    const geomQualityField = el('geometryQualityField');
-    const supportsGeomQuality = ['v3.1-20260211', 'v3.0-20250812'].includes(model);
-    if (geomQuality) {
-        geomQuality.disabled = !supportsGeomQuality;
-        if (!supportsGeomQuality) geomQuality.value = 'standard';
-    }
-    if (geomQualityField) geomQualityField.hidden = !supportsGeomQuality;
-
-    const textureQuality = el('paramTextureQuality');
-    if (textureQuality) {
-        textureQuality.disabled = !hasTexture;
-    }
-
-    const delight = el('paramDelight');
-    if (delight) {
-        const canDelight = hasTexture && !isH25;
-        if (!canDelight) delight.checked = false;
-        delight.disabled = !canDelight;
-    }
-
-    const bake = el('paramBake');
-    const canBake = hasTexture && !isUntexturedFormat;
-    if (!canBake) bake.checked = false;
-    bake.disabled = !canBake;
-
-    const textureSize = el('paramTextureSize');
-    if (textureSize) {
-        textureSize.disabled = !bake.checked || !canBake;
-    }
-
-    const rig = el('paramRig');
-    const rigOption = el('rigOption');
-    const rigNote = el('rigNote');
-    const rigSpecField = el('rigSpecField');
-    if (rig) {
-        const canRig = ['fbx', 'gltf'].includes(format) && !isObject;
-        if (!canRig) rig.checked = false;
-        rig.disabled = !canRig;
-    }
-    if (rigOption) rigOption.hidden = isObject;
-    if (rigNote) rigNote.hidden = isObject;
-    if (rigSpecField) rigSpecField.hidden = !rig?.checked || isObject;
-
-    const [min, max] = P.faceRange(model, quad.checked, geomQuality?.value, smartLowPoly);
+    translatedNode(el('modelSummaryHint'), 'modelPrice', { model: info.name, credits: info.credits, bare: info.credits - 10 });
+    const selected = settings();
+    const [min, max] = P.faceRange(selected);
+    const rawFaces = selected.faceLimit;
+    const faces = Number(rawFaces);
+    const invalidFaces = !isSplat && rawFaces !== '' && (!Number.isSafeInteger(faces) || faces < min || faces > max);
     el('paramFaceLimit').min = min;
     el('paramFaceLimit').max = max;
-    const rawFaces = el('paramFaceLimit').value.trim();
-    const faces = Number(rawFaces);
-    const invalidFaces = rawFaces !== '' && (!Number.isSafeInteger(faces) || faces < min || faces > max);
-    el('faceHint').textContent = `${invalidFaces ? t('invalid') + ' ' : ''}${t('allowedFaces', { min: min.toLocaleString(document.documentElement.lang), max: max.toLocaleString(document.documentElement.lang) })}`;
-    el('faceHint').className = invalidFaces ? 'error' : 'muted';
+    const faceHints = [t('allowedFaces', { min: number(min), max: number(max) })];
+    if (invalidFaces) faceHints.unshift(t('invalid'));
+    else if (rawFaces !== '' && !selected.smartLowPoly && faces < info.recommendedFaceMin) faceHints.push(t('faceRecommendedMin', { min: number(info.recommendedFaceMin) }));
+    if (P.needsRigFaceCap(selected) && max === P.RIG_MAX_FACES) faceHints.push(t('rigFaceCap'));
+    el('faceHint').textContent = faceHints.join(' ');
+    el('faceHint').className = invalidFaces ? 'helper error' : 'helper';
     runBtn.disabled = invalidFaces || running;
-    const cost = P.estimateCredits(settings());
-    el('creditTotal').textContent = t('credits', { count: cost.total });
-    el('costEstimate').textContent = t('costBreakdown', {
-        usd: (cost.total * 0.01).toFixed(2),
-        image: cost.image,
-        views: cost.multiview,
-        model: cost.model,
-        texture: cost.texture,
-        segment: cost.segmentation,
-        export: cost.conversion,
-        rig: cost.rig
-    });
+    renderCost(P.estimateCredits(selected), isSplat);
 }
-['inputType', 'paramModelVersion', 'paramFormat', 'paramTexture', 'paramQuad', 'paramForceSymmetry', 'paramRig', 'paramRigSpec', 'paramBake', 'paramDelight', 'paramAutofix', 'paramSmartLowPoly', 'paramGenerateParts', 'paramTextureQuality', 'paramTextureSize', 'paramGeometryQuality', 'paramSegment', 'paramTexturePackaging', 'paramPivot'].forEach(id => {
-    const node = el(id);
-    if (node) node.addEventListener('change', syncOptions);
-});
+function renderCost(cost, isSplat) {
+    translatedNode(el('creditTotal'), 'credits', { count: cost.total });
+    el('costUsd').textContent = `≈ $${(cost.total * 0.01).toFixed(2)}`;
+    const steps = [
+        ['poseStep', cost.image], ['multiview', cost.multiview],
+        [isSplat ? 'splatStep' : 'model3d', cost.model + cost.texture + cost.geometry + cost.quadAddon + cost.smartLowPolyAddon + cost.partsAddon],
+        ['segmentStep', cost.segmentation], ['retopologyStep', cost.retopology], ['printRepairStep', cost.printRepair],
+        ['rigStep', cost.rig], ['retargetStep', cost.retarget], ['conversion', cost.conversion]
+    ].filter(([, credits]) => credits > 0);
+    // A single step would only repeat the total.
+    el('costEstimate').replaceChildren(...(steps.length > 1 ? steps : []).map(([key, credits]) => {
+        const row = document.createElement('li');
+        const name = document.createElement('span');
+        translatedNode(name, key);
+        const value = document.createElement('span');
+        value.textContent = String(credits);
+        row.append(name, value);
+        return row;
+    }));
+}
+for (const id of [...Object.values(FLAG_CONTROLS), ...Object.values(SELECT_CONTROLS).map(([control]) => control), 'paramTexturePackaging']) {
+    el(id).addEventListener('change', syncOptions);
+}
 el('paramFaceLimit').addEventListener('input', syncOptions);
 
-const jsonModal = el('jsonModal');
-const jsonConfigBtn = el('jsonConfigBtn');
-const closeJsonModalBtn = el('closeJsonModalBtn');
-const applyJsonBtn = el('applyJsonBtn');
-const copyJsonBtn = el('copyJsonBtn');
-const jsonConfigText = el('jsonConfigText');
-const jsonError = el('jsonError');
-const jsonSuccess = el('jsonSuccess');
-
-if (jsonConfigBtn && jsonModal) {
-    jsonConfigBtn.addEventListener('click', () => {
-        if (jsonError) jsonError.hidden = true;
-        if (jsonSuccess) jsonSuccess.hidden = true;
-        if (jsonConfigText) jsonConfigText.value = P.exportJsonConfig(settings());
-        if (typeof jsonModal.showModal === 'function') jsonModal.showModal();
-        else jsonModal.hidden = false;
-    });
+function showJsonMessage(error, text) {
+    el('jsonError').hidden = !error;
+    el('jsonSuccess').hidden = error || !text;
+    el(error ? 'jsonError' : 'jsonSuccess').textContent = text;
 }
-const closeJsonModal = () => {
-    if (jsonModal) {
-        if (typeof jsonModal.close === 'function') jsonModal.close();
-        else jsonModal.hidden = true;
+function applyJsonConfig(raw) {
+    if (!raw) throw new Error('JSON is empty');
+    const config = P.parseJsonConfig(raw);
+    if (P.RETIRED_MODELS.includes(config.model)) throw new Error('H2.5 (v2.5-20250123) has been retired by Tripo; choose H3.5 or H3.1');
+    // Check everything first so that a bad value never leaves the form half-changed.
+    for (const [field, [, allowed]] of Object.entries(SELECT_CONTROLS)) {
+        if (config[field] === undefined || config[field] === null) continue;
+        if (!allowed.includes(String(config[field]))) throw new Error(`Unsupported value for ${field}: ${config[field]}`);
     }
-};
-if (closeJsonModalBtn) closeJsonModalBtn.addEventListener('click', closeJsonModal);
-if (jsonModal) {
-    jsonModal.addEventListener('click', event => {
-        if (event.target === jsonModal) closeJsonModal();
-    });
+    P.validateTaskTags(config.metadata, config.externalTaskId);
+    for (const [field, [id]] of Object.entries(SELECT_CONTROLS)) {
+        if (config[field] !== undefined && config[field] !== null) el(id).value = String(config[field]);
+    }
+    for (const [field, id] of Object.entries(FLAG_CONTROLS)) if (config[field] !== undefined) el(id).checked = Boolean(config[field]);
+    if (config.texturePackaging !== undefined) el('paramTexturePackaging').checked = config.texturePackaging === 'zip';
+    if (config.faceLimit !== undefined) el('paramFaceLimit').value = config.faceLimit === null ? '' : String(config.faceLimit);
+    if (config.printSize !== undefined) el('paramPrintSize').value = String(config.printSize);
+    jsonOnlySettings = Object.fromEntries(JSON_ONLY_FIELDS.filter(field => config[field] !== undefined).map(field => [field, config[field]]));
+    syncOptions();
+    return Object.entries(FLAG_CONTROLS).filter(([field, id]) => config[field] && !isOn(id)).map(([field]) => field);
 }
-if (copyJsonBtn) {
-    copyJsonBtn.addEventListener('click', async () => {
-        const text = jsonConfigText ? jsonConfigText.value : P.exportJsonConfig(settings());
-        try {
-            await navigator.clipboard.writeText(text);
-        } catch {
-            if (jsonConfigText) {
-                jsonConfigText.select();
-                try { document.execCommand('copy'); } catch {}
-            }
+wireDialog(el('jsonModal'), el('closeJsonModalBtn'));
+el('jsonConfigBtn').addEventListener('click', () => {
+    showJsonMessage(false, '');
+    el('jsonConfigText').value = P.exportJsonConfig(settings());
+    el('jsonModal').showModal();
+});
+el('copyJsonBtn').addEventListener('click', async () => {
+    try {
+        await navigator.clipboard.writeText(el('jsonConfigText').value);
+        showJsonMessage(false, t('jsonCopied'));
+    } catch {
+        // Clipboard access can be denied; leave the text selected for a manual copy.
+        el('jsonConfigText').select();
+    }
+});
+el('applyJsonBtn').addEventListener('click', () => {
+    try {
+        const ignored = applyJsonConfig(el('jsonConfigText').value.trim());
+        showJsonMessage(false, ignored.length ? t('jsonIgnored', { list: ignored.join(', ') }) : t('jsonApplied'));
+        if (!ignored.length) setTimeout(() => el('jsonModal').close(), 800);
+    } catch (error) { showJsonMessage(true, errorText(error)); }
+});
+
+async function loadUsageHistory() {
+    const status = el('historyStatus');
+    el('historyList').replaceChildren();
+    status.className = 'helper';
+    status.textContent = t('historyLoading');
+    try {
+        const end = new Date();
+        const start = new Date(end.getTime() - 30 * 24 * 60 * 60 * 1000);
+        const query = `start_time=${encodeURIComponent(start.toISOString())}&end_time=${encodeURIComponent(end.toISOString())}&page_size=25`;
+        const response = await fetch(`/api/v3/account/usage/history?${query}`, {
+            credentials: 'same-origin', signal: AbortSignal.timeout(15000)
+        });
+        const items = (await readApiResponse(response)).data?.items || [];
+        status.textContent = items.length ? '' : t('historyEmpty');
+        for (const item of items) {
+            const row = document.createElement('div');
+            row.className = 'history-row';
+            const meta = document.createElement('div');
+            const title = document.createElement('strong');
+            title.textContent = item.model_version ? `${item.type} · ${item.model_version}` : String(item.type || 'task');
+            const sub = document.createElement('small');
+            const created = item.created_at ? new Date(item.created_at).toLocaleString(lang()) : '';
+            sub.textContent = `${created}${item.external_task_id ? ` · #${item.external_task_id}` : ''}`;
+            meta.append(title, sub);
+            const cost = document.createElement('span');
+            const credits = typeof item.credits_consumed === 'number' ? item.credits_consumed : 0;
+            cost.textContent = `${t('creditsShort', { count: credits })} ($${typeof item.cost_amount === 'string' ? item.cost_amount : (credits * 0.01).toFixed(2)})`;
+            row.append(meta, cost);
+            el('historyList').appendChild(row);
         }
-        if (jsonSuccess) {
-            jsonSuccess.textContent = t('jsonCopied');
-            jsonSuccess.hidden = false;
-        }
-    });
+    } catch (error) {
+        status.className = 'form-error';
+        status.textContent = t('historyError', { error: errorText(error) });
+    }
 }
-if (applyJsonBtn) {
-    applyJsonBtn.addEventListener('click', () => {
-        if (jsonError) jsonError.hidden = true;
-        if (jsonSuccess) jsonSuccess.hidden = true;
-        try {
-            const raw = jsonConfigText.value.trim();
-            if (!raw) throw new Error('JSON is empty');
-            const cfg = P.parseJsonConfig(raw);
-            if (cfg.inputType && el('inputType')) el('inputType').value = cfg.inputType;
-            if (cfg.model && el('paramModelVersion')) el('paramModelVersion').value = cfg.model;
-            if (cfg.format && el('paramFormat')) el('paramFormat').value = cfg.format.toLowerCase();
-            if (cfg.faceLimit !== undefined && el('paramFaceLimit')) el('paramFaceLimit').value = cfg.faceLimit === null ? '' : String(cfg.faceLimit);
-            if (cfg.bake !== undefined && el('paramBake')) el('paramBake').checked = !!cfg.bake;
-            if (cfg.textureSize && el('paramTextureSize')) el('paramTextureSize').value = String(cfg.textureSize);
-            if (cfg.textureQuality && el('paramTextureQuality')) el('paramTextureQuality').value = cfg.textureQuality;
-            if (cfg.geometryQuality && el('paramGeometryQuality')) el('paramGeometryQuality').value = cfg.geometryQuality;
-            if (cfg.quad !== undefined && el('paramQuad')) el('paramQuad').checked = !!cfg.quad;
-            if (cfg.forceSymmetry !== undefined && el('paramForceSymmetry')) el('paramForceSymmetry').checked = !!cfg.forceSymmetry;
-            if (cfg.texture !== undefined && el('paramTexture')) el('paramTexture').checked = !!cfg.texture;
-            if (cfg.delight !== undefined && el('paramDelight')) el('paramDelight').checked = !!cfg.delight;
-            if (cfg.enableImageAutofix !== undefined && el('paramAutofix')) el('paramAutofix').checked = !!cfg.enableImageAutofix;
-            if (cfg.smartLowPoly !== undefined && el('paramSmartLowPoly')) el('paramSmartLowPoly').checked = !!cfg.smartLowPoly;
-            if (cfg.generateParts !== undefined && el('paramGenerateParts')) el('paramGenerateParts').checked = !!cfg.generateParts;
-            if (cfg.segment !== undefined && el('paramSegment')) el('paramSegment').checked = !!cfg.segment;
-            if (cfg.texturePackaging !== undefined && el('paramTexturePackaging')) el('paramTexturePackaging').checked = cfg.texturePackaging === 'zip';
-            if (cfg.pivotToCenterBottom !== undefined && el('paramPivot')) el('paramPivot').checked = !!cfg.pivotToCenterBottom;
-            if (cfg.autoRig !== undefined && el('paramRig')) el('paramRig').checked = !!cfg.autoRig;
-            if (cfg.rigSpec && el('paramRigSpec')) el('paramRigSpec').value = cfg.rigSpec;
-            customTripoParams = cfg.customParams || {};
-            syncOptions();
-            if (jsonSuccess) {
-                jsonSuccess.textContent = t('jsonApplied');
-                jsonSuccess.hidden = false;
-            }
-            setTimeout(closeJsonModal, 800);
-        } catch (err) {
-            if (jsonError) {
-                jsonError.textContent = err.message;
-                jsonError.hidden = false;
-            }
-        }
-    });
-}
+wireDialog(el('historyModal'), el('closeHistoryModalBtn'));
+el('usageHistoryBtn').addEventListener('click', () => {
+    el('historyModal').showModal();
+    loadUsageHistory();
+});
+el('refreshHistoryBtn').addEventListener('click', loadUsageHistory);
+
 syncOptions();
 
 function log(key, values = {}, kind = '') {
+    hasActivity = true;
     const row = document.createElement('div');
     row.className = kind;
-    const time = new Date().toLocaleTimeString(document.documentElement.lang);
+    const time = new Date().toLocaleTimeString(lang());
     const content = document.createElement('span');
     translatedNode(content, key, values);
     row.append(document.createTextNode(`[${time}] `), content);
@@ -430,24 +430,59 @@ async function readApiResponse(response) {
     const body = await response.text();
     let data;
     try { data = JSON.parse(body); }
-    catch { throw new Error(`Non-JSON API response (${response.status})`); }
+    catch { throw Object.assign(new Error(`Non-JSON API response (${response.status})`), { status: response.status }); }
     if (!response.ok || data.code !== 0) {
         if (response.status === 401) { sessionApplied = false; showKeyState(); }
-        throw new Error(t('apiFailure', { status: response.status, error: I.localizeError(document.documentElement.lang, data.message || data.error_message || 'Request failed') }));
+        const error = new Error(t('apiFailure', { status: response.status, error: I.localizeError(lang(), data.message || data.error_message || 'Request failed') }));
+        error.status = response.status;
+        throw error;
     }
     return data;
 }
+async function fetchWithBackoff(url, optionsFactory, maxRetries = 3) {
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+        const response = await fetch(url, optionsFactory());
+        if (response.status === 429 && attempt + 1 < maxRetries) {
+            const retryAfter = Number(response.headers?.get?.('retry-after'));
+            const waitSec = Math.min(15, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : 2 ** attempt);
+            await sleep(waitSec * 1000);
+            continue;
+        }
+        return response;
+    }
+}
 async function postApi(path, payload) {
-    const response = await fetch(path, {
+    const response = await fetchWithBackoff(path, () => ({
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' }, credentials: 'same-origin',
-        body: JSON.stringify(payload), signal: AbortSignal.timeout(60000)
-    });
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(60000)
+    }));
     return readApiResponse(response);
 }
+async function normalizeImageForUpload(file) {
+    if (!file || file.type !== 'image/webp' || typeof createImageBitmap !== 'function') return file;
+    try {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas?.getContext?.('2d');
+        if (!ctx) return file;
+        const bitmap = await createImageBitmap(file);
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close?.();
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (blob && blob.size > 0 && blob.size <= P.MAX_IMAGE_BYTES) {
+            return new File([blob], file.name.replace(/\.webp$/i, '') + '.png', { type: 'image/png' });
+        }
+    } catch {}
+    return file;
+}
 async function uploadImage(file) {
+    const prepared = await normalizeImageForUpload(file);
     const form = new FormData();
-    form.append('file', file);
+    form.append('file', prepared);
     const response = await fetch('/api/v3/files', {
         method: 'POST', credentials: 'same-origin',
         body: form, signal: AbortSignal.timeout(120000)
@@ -458,20 +493,44 @@ async function uploadImage(file) {
 }
 async function pollTask(id) {
     const deadline = Date.now() + 20 * 60 * 1000;
+    let failures = 0;
     while (Date.now() < deadline) {
-        const response = await fetch(`/api/v3/tasks/${encodeURIComponent(id)}`, {
-            credentials: 'same-origin', signal: AbortSignal.timeout(30000)
-        });
-        const task = (await readApiResponse(response)).data;
+        let task;
+        try {
+            const response = await fetchWithBackoff(`/api/v3/tasks/${encodeURIComponent(id)}`, () => ({
+                credentials: 'same-origin',
+                signal: AbortSignal.timeout(30000)
+            }));
+            task = (await readApiResponse(response)).data;
+            failures = 0;
+        } catch (error) {
+            // The task keeps running at Tripo, so a dropped connection or 5xx must not lose a paid result.
+            const temporary = !error.status || error.status === 429 || error.status >= 500;
+            if (!temporary || ++failures >= 5) throw error;
+            await sleep(2000 * failures);
+            continue;
+        }
         if (!task || typeof task.status !== 'string') throw new Error('Task response has no status');
-        if (task.status === 'success') return { ...task, task_id: task.task_id || id };
-        if (task.status === 'failed' || task.status === 'cancelled') {
+        if (task.files_expired === true) throw new Error('Task output files have expired');
+        if (task.status === 'success') {
+            setStatus('running', 'running');
+            return { ...task, task_id: task.task_id || id };
+        }
+        if (['failed', 'cancelled', 'banned', 'expired'].includes(task.status)) {
             throw new Error(`Task ${id} ${task.status}: ${task.error_message || task.error_code || 'No details'}`);
         }
-        if (!['queued', 'running'].includes(task.status)) throw new Error(`Unknown task status: ${task.status}`);
-        await new Promise(resolve => setTimeout(resolve, 3000));
+        // Tripo asks clients to keep polling on any other status, including unknown ones.
+        if (typeof task.progress === 'number' && task.progress > 0) {
+            setStatus('runningProgress', 'running', { percent: task.progress });
+        }
+        await sleep(2000);
     }
     throw new Error(`Task ${id} did not finish within 20 minutes`);
+}
+// Tripo may return GLB for GLTF, FBX for quad meshes and ZIP for textures: trust the file URL.
+function fileExtension(url, fallback) {
+    const match = new URL(url).pathname.toLowerCase().match(/\.(glb|gltf|fbx|obj|stl|usdz|3mf|zip|splat)$/);
+    return match ? match[1] : fallback;
 }
 function downloadLink(url, filename, label, values = {}) {
     const link = document.createElement('a');
@@ -519,22 +578,178 @@ function showImage(titleKey, url, filename, values = {}) {
     el('intermediateSection').hidden = false;
     autoDownload(url, filename);
 }
-function showModel(url, filename, label, values = {}) {
+function showModel(url, name, extension, label) {
     const container = el('resultContainer');
     if (container.hidden) {
         const heading = document.createElement('h2');
         translatedNode(heading, 'files3d');
         container.appendChild(heading);
     }
+    const filename = `${name}.${extension}`;
     const row = document.createElement('p');
-    row.append(downloadLink(url, filename, label, values), document.createTextNode(' · '), sourceLink(url));
+    if (name.startsWith('final_')) row.className = 'final-file';
+    row.append(downloadLink(url, filename, label, { format: extension.toUpperCase() }), document.createTextNode(' · '), sourceLink(url));
     container.appendChild(row);
     container.hidden = false;
     autoDownload(url, filename);
 }
-function logCredits(task, label) {
-    if (typeof task.credits_consumed === 'number') log('actualCredits', { step: { key: label }, count: task.credits_consumed }, 'success');
+function showRetentionNote(task) {
+    if (typeof task?.files_expire_at !== 'string') return;
+    const parsed = new Date(task.files_expire_at);
+    const note = document.createElement('div');
+    note.className = 'retention-note';
+    translatedNode(note, 'retentionNotice', { date: Number.isNaN(parsed.getTime()) ? task.files_expire_at : parsed.toLocaleString(lang()) });
+    el('resultContainer').appendChild(note);
 }
+function logCredits(task, label) {
+    if (typeof task.credits_consumed === 'number') {
+        if (typeof task.cost_amount === 'string') {
+            log('actualCreditsUsd', { step: { key: label }, count: task.credits_consumed, usd: task.cost_amount }, 'success');
+        } else {
+            log('actualCredits', { step: { key: label }, count: task.credits_consumed }, 'success');
+        }
+    }
+}
+async function runTask(path, payload) {
+    return pollTask(taskId(await postApi(`/api/v3/${path}`, payload)));
+}
+
+async function runSplat(selected, files) {
+    log('uploadSource');
+    const fileToken = await uploadImage(files.single);
+    log('createSplat');
+    const task = await runTask('generation/image-to-splat', P.splatPayload(fileToken, selected));
+    showModel(P.resultUrl(task.output, 'model_url'), 'final_scene', 'splat', 'downloadSplat');
+    logCredits(task, 'splatStep');
+    showRetentionNote(task);
+}
+async function prepareViews(selected, files) {
+    if (selected.inputType === 'multiview') {
+        const tokens = {};
+        for (const view of P.VIEWS) {
+            if (!files[view]) continue;
+            log('uploadView', { view: { key: view } });
+            tokens[view] = await uploadImage(files[view]);
+        }
+        return P.viewInputs(tokens);
+    }
+    log('uploadSource');
+    let source = await uploadImage(files.single);
+    if (selected.inputType === 'side') {
+        log('createPose');
+        const poseTask = await runTask('generation/image-to-image', P.posePayload(source, selected));
+        showImage('poseStep', P.resultUrl(poseTask.output, 'generated_image_url'), 'step1_tpose.png');
+        logCredits(poseTask, 'poseStep');
+        source = poseTask.task_id;
+    }
+    log('createViews');
+    const viewsTask = await runTask('generation/image-to-multiview', P.withTags({ input: source }, selected));
+    for (const view of P.VIEWS) {
+        showImage('viewTitle', P.resultUrl(viewsTask.output, `${view}_view_url`), `step2_${view}.png`, { view: { key: view } });
+    }
+    logCredits(viewsTask, 'multiview');
+    return [{ task_id: viewsTask.task_id }];
+}
+async function runModel(selected, files) {
+    const isObject = selected.inputType === 'object';
+    let input;
+    if (isObject) {
+        log('uploadSource');
+        input = await uploadImage(files.single);
+    } else input = await prepareViews(selected, files);
+    const model = P.MODEL_INFO[selected.model];
+    log('createModel', { model: model.name });
+    const modelTask = isObject
+        ? await runTask('generation/image-to-model', P.imageToModelPayload(input, selected))
+        : await runTask('generation/multiview-to-model', P.modelPayload(input, selected));
+    let modelTaskId = modelTask.task_id;
+    const rawUrl = P.resultUrl(modelTask.output, 'model_url');
+    showModel(rawUrl, 'raw_model', fileExtension(rawUrl, selected.quad && !model.nativeQuad ? 'fbx' : 'glb'), 'downloadRaw');
+    logCredits(modelTask, 'model3d');
+
+    if (selected.segment) {
+        log('segmenting');
+        const task = await runTask('mesh/segment', P.segmentPayload(modelTaskId, {}, selected));
+        modelTaskId = task.task_id;
+        const url = P.resultUrl(task.output, 'model_url');
+        showModel(url, 'segmented_model', fileExtension(url, 'glb'), 'downloadSegmented');
+        logCredits(task, 'segmentStep');
+    }
+
+    if (selected.retopology) {
+        log('retopologizing');
+        const task = await runTask('mesh/decimate', P.retopologyPayload(modelTaskId, selected));
+        modelTaskId = task.task_id;
+        const url = P.resultUrl(task.output, 'model_url');
+        showModel(url, 'retopologized_model', fileExtension(url, selected.quad ? 'fbx' : 'glb'), 'downloadRetopologized');
+        logCredits(task, 'retopologyStep');
+    }
+
+    if (selected.printCheck) {
+        log('printChecking');
+        const task = await runTask('mesh/print-autofix', P.printAutofixPayload(modelTaskId, selected));
+        const printable = task.output?.printable;
+        if (printable) {
+            // thinwall_ratio is -1 when the wall thickness could not be measured.
+            const measured = typeof printable.thinwall_ratio === 'number' && printable.thinwall_ratio >= 0;
+            log('printCheckResult', {
+                watertight: { key: printable.watertight ? 'yes' : 'no' },
+                nonManifold: printable.non_manifold ?? 0,
+                thinwall: measured ? `${(printable.thinwall_ratio * 100).toFixed(1)}%` : { key: 'unknown' }
+            }, printable.watertight && printable.non_manifold === 0 ? 'success' : '');
+        }
+        if (typeof task.output?.model_url === 'string') {
+            const url = P.resultUrl(task.output, 'model_url');
+            modelTaskId = task.task_id;
+            showModel(url, 'print_repaired_model', fileExtension(url, 'glb'), 'downloadPrintRepaired');
+            logCredits(task, 'printRepairStep');
+        } else if (selected.printRepair) log('printRepairSkipped');
+    }
+
+    let detectedRigType = null;
+    if ((selected.autoRig || selected.format === 'fbx') && !isObject) {
+        try {
+            log('rigCheck');
+            const check = await runTask('animations/rig-check', P.withTags({ input: modelTaskId }, selected));
+            if (check.output?.riggable === true && check.output?.rig_type) {
+                detectedRigType = check.output.rig_type;
+                log('rigSuccess', { type: detectedRigType }, 'success');
+            } else {
+                log('rigUnconfirmed', { type: check.output?.rig_type || { key: 'unknown' } }, 'error');
+            }
+        } catch (error) {
+            log('rigUnavailable', { error: errorText(error) }, 'error');
+        }
+    }
+
+    if (selected.autoRig) {
+        log('rigging');
+        const payload = P.rigPayload(modelTaskId, selected, detectedRigType);
+        const rigged = await runTask('animations/rig', payload);
+        modelTaskId = rigged.task_id;
+        showModel(P.resultUrl(rigged.output, 'model_url'), 'rigged_model', payload.out_format, 'downloadRigged');
+        logCredits(rigged, 'rigStep');
+
+        if (selected.animation && !P.animationsFor(payload.rig_type).includes(selected.animation)) {
+            log('animationSkipped', { type: payload.rig_type }, 'error');
+        } else if (selected.animation) {
+            log('retargeting', { animation: selected.animation.replace('preset:', '') });
+            const retargeted = await runTask('animations/retarget', P.retargetPayload(modelTaskId, selected));
+            modelTaskId = retargeted.task_id;
+            showModel(P.resultUrl(retargeted.output, 'model_url'), 'animated_model', payload.out_format, 'downloadAnimated');
+            logCredits(retargeted, 'retargetStep');
+        }
+    }
+
+    log('converting', { format: selected.format.toUpperCase() });
+    const converted = await runTask('models/convert', P.convertPayload(modelTaskId, selected));
+    const finalUrl = P.resultUrl(converted.output, 'model_url');
+    const isZip = selected.format === 'fbx' && selected.texturePackaging === 'zip';
+    showModel(finalUrl, 'final_model', isZip ? 'zip' : fileExtension(finalUrl, selected.format), 'downloadModel');
+    logCredits(converted, 'conversion');
+    showRetentionNote(converted);
+}
+
 runBtn.addEventListener('click', async () => {
     await sessionReady;
     if (running || !sessionApplied) return;
@@ -555,135 +770,32 @@ runBtn.addEventListener('click', async () => {
     translatedNode(runBtn, 'generatingButton');
     runBtn.disabled = true;
     el('changeKeyBtn').disabled = true;
-    pipelineCard.querySelectorAll('input, select').forEach(control => control.disabled = true);
+    pipelineCard.inert = true;
     logBox.replaceChildren();
     el('intermediateResults').replaceChildren();
     el('intermediateSection').hidden = true;
     el('resultContainer').replaceChildren();
     el('resultContainer').hidden = true;
     try {
-        let modelTaskId;
-        if (selected.inputType === 'object') {
-            log('uploadSource');
-            const fileToken = await uploadImage(files.single);
-            log('createModel', { model: selected.model });
-            const modelId = taskId(await postApi('/api/v3/generation/image-to-model', P.imageToModelPayload(fileToken, selected)));
-            const modelTask = await pollTask(modelId);
-            modelTaskId = modelTask.task_id;
-            const rawUrl = P.resultUrl(modelTask.output, 'model_url');
-            showModel(rawUrl, 'step1_raw_model.glb', 'downloadRaw');
-            logCredits(modelTask, 'model3d');
-        } else {
-            let inputs;
-            if (selected.inputType === 'multiview') {
-                const tokens = {};
-                for (const view of P.VIEWS) {
-                    if (files[view]) {
-                        log('uploadView', { view: { key: view } });
-                        tokens[view] = await uploadImage(files[view]);
-                    }
-                }
-                inputs = P.viewInputs(tokens);
-            } else {
-                log('uploadSource');
-                let imageInput = await uploadImage(files.single);
-                if (selected.inputType === 'side') {
-                    log('createPose');
-                    const id = taskId(await postApi('/api/v3/generation/image-to-image', {
-                        input: imageInput, template: 't_pose', model: 'seedream_v5'
-                    }));
-                    const task = await pollTask(id);
-                    imageInput = P.resultUrl(task.output, 'generated_image_url');
-                    showImage('T-pose', imageInput, 'step1_tpose.png');
-                    logCredits(task, 'T-pose');
-                }
-                log('createViews');
-                const mvId = taskId(await postApi('/api/v3/generation/image-to-multiview', { input: imageInput }));
-                const mvTask = await pollTask(mvId);
-                for (const view of P.VIEWS) {
-                    const url = P.resultUrl(mvTask.output, `${view}_view_url`);
-                    showImage('viewTitle', url, `step2_${view}.png`, { view: { key: view } });
-                }
-                logCredits(mvTask, 'multiview');
-                inputs = [{ task_id: mvTask.task_id }];
-            }
-            log('createModel', { model: selected.model });
-            const modelId = taskId(await postApi('/api/v3/generation/multiview-to-model', P.modelPayload(inputs, selected)));
-            const modelTask = await pollTask(modelId);
-            modelTaskId = modelTask.task_id;
-            const rawUrl = P.resultUrl(modelTask.output, 'model_url');
-            showModel(rawUrl, 'step3_raw_model.glb', 'downloadRaw');
-            logCredits(modelTask, 'model3d');
-        }
-
-        if (selected.segment) {
-            log('segmenting');
-            const segId = taskId(await postApi('/api/v3/mesh/segment', P.segmentPayload(modelTaskId)));
-            const segTask = await pollTask(segId);
-            modelTaskId = segTask.task_id;
-            const segUrl = P.resultUrl(segTask.output, 'model_url');
-            showModel(segUrl, 'segmented_model.glb', 'downloadSegmented');
-            logCredits(segTask, 'segmentStep');
-            log('segmentComplete', {}, 'success');
-        }
-
-        if ((selected.autoRig || selected.format === 'fbx') && selected.inputType !== 'object') {
-            try {
-                log('rigCheck');
-                const checkId = taskId(await postApi('/api/v3/animations/rig-check', { input: modelTaskId }));
-                const check = await pollTask(checkId);
-                if (check.output?.riggable === true && check.output?.rig_type === 'biped') {
-                    log('rigSuccess', {}, 'success');
-                } else {
-                    log('rigUnconfirmed', { type: check.output?.rig_type || t('unknown') }, 'error');
-                }
-            } catch (error) {
-                log('rigUnavailable', { error: errorText(error) }, 'error');
-            }
-        }
-
-        if (selected.autoRig && selected.inputType !== 'object') {
-            log('rigging');
-            const rigFormat = selected.format === 'fbx' ? 'fbx' : 'glb';
-            const rigId = taskId(await postApi('/api/v3/animations/rig', {
-                model: 'v3.0-20260909',
-                spec: selected.rigSpec || 'mixamo',
-                input: modelTaskId,
-                out_format: rigFormat
-            }));
-            const rigged = await pollTask(rigId);
-            const riggedUrl = P.resultUrl(rigged.output, 'model_url');
-            showModel(riggedUrl, `rigged_model.${rigFormat}`, 'downloadRigged', { format: rigFormat.toUpperCase() });
-            logCredits(rigged, 'rigStep');
-            log('rigComplete', {}, 'success');
-        }
-
-        log('converting', { format: selected.format.toUpperCase() });
-        const convertId = taskId(await postApi('/api/v3/models/convert', P.convertPayload(modelTaskId, selected)));
-        const converted = await pollTask(convertId);
-        const finalUrl = P.resultUrl(converted.output, 'model_url');
-        const isZipPackage = (selected.format === 'fbx' && selected.texturePackaging === 'zip') || finalUrl.toLowerCase().includes('.zip');
-        const outName = isZipPackage ? (selected.format === 'fbx' ? 'final_model_fbx.zip' : 'final_model.zip') : `final_model.${selected.format}`;
-        showModel(finalUrl, outName, 'downloadModel', { format: isZipPackage ? `${selected.format.toUpperCase()} (ZIP)` : selected.format.toUpperCase() });
-        logCredits(converted, 'conversion');
+        await (selected.inputType === 'splat' ? runSplat : runModel)(selected, files);
         log('pipelineComplete', {}, 'success');
         setStatus('complete', 'complete');
+        el('resultContainer').scrollIntoView?.({ block: 'nearest' });
     } catch (error) {
         log('pipelineStopped', { error: errorText(error) }, 'error');
         setStatus('stopped', 'failed');
     } finally {
         running = false;
-        pipelineCard.querySelectorAll('input, select').forEach(control => control.disabled = false);
+        pipelineCard.inert = false;
         el('changeKeyBtn').disabled = false;
-        runBtn.disabled = false;
-        translatedNode(runBtn, el('inputType').value === 'object' ? 'generateModel' : 'generate');
+        translatedNode(runBtn, 'generateModel');
         syncOptions();
+        await fetchBalance();
     }
 });
-
 
 document.addEventListener('tripo-language-change', () => {
     showKeyState();
     syncOptions();
-    if (!el('imageFile').files[0]) el('sourceFileInfo').textContent = t('noImage');
+    renderModelTable();
 });

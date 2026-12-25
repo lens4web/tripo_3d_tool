@@ -98,20 +98,27 @@ function createApp(options = {}) {
     });
     const generationLimit = rateLimit({ ...limitOptions, windowMs: 300000, limit: 25 });
     app.use('/api/v3', (req, res, next) => {
-        const isQuery = req.method === 'GET' && (/^\/tasks\/[a-zA-Z0-9_-]{1,100}$/.test(req.path) || req.path === '/account/balance');
+        const isQuery = req.method === 'GET' && (
+            /^\/tasks\/[a-zA-Z0-9_-]{1,100}$/.test(req.path) ||
+            ['/account/balance', '/account/usage', '/account/usage/history'].includes(req.path)
+        );
+        const isBatchQuery = req.method === 'POST' && req.path === '/tasks/list';
         const isCreate = req.method === 'POST' && [
-            '/files', '/generation/image-to-image', '/generation/image-to-multiview',
+            '/files', '/files/presign', '/generation/image-to-image', '/generation/image-to-multiview',
             '/generation/image-to-model', '/generation/multiview-to-model',
-            '/generation/text-to-model', '/generation/image-to-splat', '/generation/edit-multiview',
-            '/models/convert', '/models/texture', '/models/import', '/models/refine', '/models/stylize',
+            '/generation/text-to-image', '/generation/text-to-model',
+            '/generation/image-to-splat', '/generation/edit-multiview',
+            '/models/convert', '/models/texture', '/models/import',
             '/animations/rig-check', '/animations/rig', '/animations/retarget',
-            '/mesh/uv', '/mesh/decimate', '/mesh/segment', '/mesh/smartsegment', '/mesh/complete'
+            '/mesh/uv', '/mesh/decimate', '/mesh/segment', '/mesh/smartsegment', '/mesh/complete',
+            '/mesh/print-autofix'
         ].includes(req.path);
-        if (!isQuery && !isCreate) return res.status(404).json({ code: -1, message: 'Unsupported API route' });
-        if (isCreate) {
+        if (!isQuery && !isBatchQuery && !isCreate) return res.status(404).json({ code: -1, message: 'Unsupported API route' });
+        if (isBatchQuery || isCreate) {
             const type = req.get('content-type') || '';
             const expected = req.path === '/files' ? /^multipart\/form-data;.*boundary=/i : /^application\/json(?:;|$)/i;
             if (!expected.test(type)) return res.status(415).json({ code: -1, message: 'Unsupported content type' });
+            if (isBatchQuery) return next();
             return generationLimit(req, res, next);
         }
         next();
@@ -132,6 +139,10 @@ function createApp(options = {}) {
                 method: req.method, headers, redirect: 'error',
                 body: req.method === 'POST' ? req.body : undefined, signal: controller.signal
             });
+            for (const headerName of ['retry-after', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset']) {
+                const value = upstream.headers.get(headerName);
+                if (value) res.set(headerName, value);
+            }
             res.status(upstream.status).type('application/json');
             if (!upstream.body) return res.end();
             pipeline(Readable.fromWeb(upstream.body), byteLimiter(2 * 1024 * 1024), res, error => {

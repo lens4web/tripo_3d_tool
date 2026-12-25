@@ -200,11 +200,57 @@ test('public SEO assets and localized HTML are available without an API key', as
     const response = await fetch(`${origin}/?lang=ru`);
     const html = await response.text();
     assert.equal(response.headers.get('content-language'), 'ru');
-    assert.match(html, /Подарите персонажу объём/);
+    assert.match(html, /3D-модель из изображения/);
     const structured = html.match(/id="structuredData">([^<]+)<\/script>/)[1];
     const hash = crypto.createHash('sha256').update(structured).digest('base64');
     assert.ok(response.headers.get('content-security-policy').includes(`'sha256-${hash}'`));
     assert.match(await (await fetch(`${origin}/robots.txt`)).text(), /Disallow: \/api\//);
     const automatic = await fetch(origin, { headers: { 'Accept-Language': 'de-DE,de;q=0.9' } });
     assert.equal(automatic.headers.get('content-language'), 'de');
+});
+
+test('proxy supports new V3 endpoints and forwards upstream rate-limit headers', async t => {
+    const upstream = http.createServer((req, res) => {
+        const chunks = [];
+        req.on('data', chunk => chunks.push(chunk));
+        req.on('end', () => {
+            if (req.url === '/v3/mesh/print-autofix') {
+                res.statusCode = 429;
+                res.setHeader('Retry-After', '7');
+                res.setHeader('X-RateLimit-Remaining', '0');
+                res.setHeader('Content-Type', 'application/json');
+                return res.end(JSON.stringify({ code: 2000, message: 'Rate limited' }));
+            }
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ code: 0, path: req.url, method: req.method, body: Buffer.concat(chunks).toString() }));
+        });
+    });
+    await new Promise(resolve => upstream.listen(0, '127.0.0.1', resolve));
+    t.after(() => new Promise(resolve => upstream.close(resolve)));
+    const origin = await serve(t, createApp({ apiBase: `http://127.0.0.1:${upstream.address().port}/v3` }));
+    const key = await connect(origin);
+
+    const history = await fetch(`${origin}/api/v3/account/usage/history?start_time=2026-11-01T00:00:00Z&end_time=2026-12-01T00:00:00Z`, { headers: key });
+    assert.equal(history.status, 200);
+    assert.equal((await history.json()).path, '/v3/account/usage/history?start_time=2026-11-01T00:00:00Z&end_time=2026-12-01T00:00:00Z');
+
+    const usage = await fetch(`${origin}/api/v3/account/usage`, { headers: key });
+    assert.equal(usage.status, 200);
+
+    const taskList = await fetch(`${origin}/api/v3/tasks/list`, {
+        method: 'POST', headers: { ...key, 'Content-Type': 'application/json' }, body: JSON.stringify({ task_ids: ['a'] })
+    });
+    assert.equal(taskList.status, 200);
+
+    const textImg = await fetch(`${origin}/api/v3/generation/text-to-image`, {
+        method: 'POST', headers: { ...key, 'Content-Type': 'application/json' }, body: JSON.stringify({ prompt: 'cat' })
+    });
+    assert.equal(textImg.status, 200);
+
+    const printAutofix = await fetch(`${origin}/api/v3/mesh/print-autofix`, {
+        method: 'POST', headers: { ...key, 'Content-Type': 'application/json' }, body: JSON.stringify({ input: 't1', max_size_3d_printer: 100 })
+    });
+    assert.equal(printAutofix.status, 429);
+    assert.equal(printAutofix.headers.get('retry-after'), '7');
+    assert.equal(printAutofix.headers.get('x-ratelimit-remaining'), '0');
 });

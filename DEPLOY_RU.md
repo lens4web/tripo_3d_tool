@@ -6,14 +6,14 @@
 
 ## 1. Разместите файлы и установите зависимости
 
-Установите Node.js 24 LTS. Распакуйте архив в `/opt/tripo3d`, включая папки `deploy`, `assets`, `scripts` и скрытый файл `.env.example`. В архиве нет ключей, `node_modules` или посторонних данных сессий.
+Установите Node.js 24 LTS. Распакуйте архив в `/var/www/tripo3d`, включая папки `deploy`, `assets`, `scripts` и скрытый файл `.env.example`. В архиве нет ключей, `node_modules` или посторонних данных сессий.
 
 ```sh
-sudo useradd --system --home-dir /opt/tripo3d --shell /usr/sbin/nologin tripo3d
-cd /opt/tripo3d
+sudo useradd --system --home-dir /var/www/tripo3d --shell /usr/sbin/nologin tripo3d
+cd /var/www/tripo3d
 npm ci --omit=dev
-sudo chown -R root:tripo3d /opt/tripo3d
-sudo chmod -R g+rX,o-rwx /opt/tripo3d
+sudo chown -R root:tripo3d /var/www/tripo3d
+sudo chmod -R g+rX,o-rwx /var/www/tripo3d
 ```
 
 Если пользователь уже существует, повторять `useradd` не нужно. Установка Pillow на сервер не требуется: иконки и превью уже готовы.
@@ -21,7 +21,7 @@ sudo chmod -R g+rX,o-rwx /opt/tripo3d
 ## 2. Настройки службы
 
 ```sh
-sudo cp /opt/tripo3d/.env.example /etc/tripo3d.env
+sudo cp /var/www/tripo3d/.env.example /etc/tripo3d.env
 sudo chmod 600 /etc/tripo3d.env
 ```
 
@@ -39,7 +39,7 @@ API-ключи в этот файл добавлять не нужно. Если
 В `deploy/tripo3d.service` проверьте путь `/usr/bin/node` командой `command -v node`; при необходимости замените `ExecStart`. Node не должен находиться в домашней папке пользователя, к которой служба ограничивает доступ.
 
 ```sh
-sudo cp /opt/tripo3d/deploy/tripo3d.service /etc/systemd/system/tripo3d.service
+sudo cp /var/www/tripo3d/deploy/tripo3d.service /etc/systemd/system/tripo3d.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now tripo3d
 curl -fsS http://127.0.0.1:3000/healthz
@@ -56,7 +56,7 @@ DNS `tripo3d.lens4web.com` должен указывать на ваш серв�
 Для типичного Debian/Ubuntu:
 
 ```sh
-sudo cp /opt/tripo3d/deploy/nginx.conf /etc/nginx/sites-available/tripo3d
+sudo cp /var/www/tripo3d/deploy/nginx.conf /etc/nginx/sites-available/tripo3d
 sudoedit /etc/nginx/sites-available/tripo3d
 sudo ln -s /etc/nginx/sites-available/tripo3d /etc/nginx/sites-enabled/tripo3d
 sudo nginx -t
@@ -73,7 +73,7 @@ sudo systemctl reload nginx
 
 Откройте https://tripo3d.lens4web.com. Страница, языковые версии, иконки, `robots.txt`, `sitemap.xml` и социальное превью доступны без пароля. Для API и скачивания необходим применённый ключ в серверной сессии. Применение ключа не проверяет его действительность: неверный ключ вызовет ошибку при запросе к Tripo.
 
-По умолчанию язык выбирается из настроек браузера, тема — из настроек системы. Ручной выбор сохраняется. API-ключ удаляется при отключении, после часа бездействия, через четыре часа с начала сессии или при перезапуске сервера.
+По умолчанию язык выбирается из настроек браузера, тема — из настроек системы. Ручной выбор сохраняется. API-ключ удаляется при нажатии «Отключить ключ», при замене ключа или при перезапуске процесса Node.js (автоматического таймера истечения сессии нет).
 
 Отправьте `https://tripo3d.lens4web.com/sitemap.xml` в Google Search Console после публикации, если у вас настроен доступ к домену. Метаданные помогают прочитать сайт и показать превью; они не гарантируют индексацию или позицию в поиске.
 
@@ -87,4 +87,8 @@ sudo nginx -t
 
 На локальном Mac проверены интерфейс и меры защиты. Проверки сертификата, nginx, службы systemd и реального публичного домена выполняются на вашем сервере. Развёртывание на сервере не выполнялось.
 
-Для обновления остановите службу, замените файлы, выполните `npm ci --omit=dev`, восстановите права как в первом шаге и запустите службу. Перезапуск удалит активные ключи; пользователям потребуется применить их повторно.
+Для надёжного обновления без длительного простоя (рекомендуется использовать пошаговую процедуру из `DEPLOY_SERVER_RU.md`, раздел «Надёжное обновление работающего сервера»):
+1. Соберите чистый архив локально: `npm run package` (создаст `dist/tripo3d-deploy.zip`).
+2. Загрузите архив на сервер и распакуйте во временный staging-каталог рядом с текущим `WorkingDirectory` службы (узнать путь можно командой `systemctl show -p WorkingDirectory --value tripo3d.service`).
+3. Установите зависимости (`npm ci --omit=dev --ignore-scripts`) и прогоните тесты (`node --test`) ещё до остановки рабочего сервиса.
+4. Остановите службу, атомарно поменяйте каталоги (`mv` на `.prev` и из `.staging`), восстановите права `root:tripo3d` и запустите службу. Перезапуск очистит активные ключи в памяти — пользователям потребуется применить их повторно.
